@@ -35,5 +35,7 @@ export default defineConfig(({ mode }) => ({
   test: {
     include: ['tests/**/*.test.ts'],
     environment: 'node',
+    // Simulações de sinal (vários segundos de áudio por teste) são lentas nos runners do CI.
+    testTimeout: 60000,
   },
 }));
