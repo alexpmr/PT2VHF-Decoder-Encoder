@@ -4,11 +4,112 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#0b1320" />
+    <meta name="description" content="Decodificador CW com waterfall, AFC e log ADIF" />
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="icon-192.png" />
     <title>PT2VHF Morse Decode &amp; Sender</title>
   </head>
   <body>
-    <div id="app"></div>
+    <header class="top">
+      <h1>PT2VHF <span>Morse Decode &amp; Sender</span></h1>
+      <p class="tx-off" title="O Marco 1 não controla o rádio nem transmite">Sem transmissão · só recepção e sidetone local</p>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="h-input">
+        <h2 id="h-input">Entrada de áudio</h2>
+        <div class="row">
+          <label>Dispositivo
+            <select id="device"><option value="">Padrão do sistema</option></select>
+          </label>
+          <button id="btn-mic" class="primary">Iniciar áudio</button>
+          <label class="file">Arquivo WAV
+            <input id="file" type="file" accept="audio/*,.wav" />
+          </label>
+          <button id="btn-stop" disabled>Parar</button>
+          <label class="check"><input id="monitor" type="checkbox" /> Ouvir (monitor)</label>
+        </div>
+        <p id="input-status" class="muted">Parado. Faixa útil: 300 a 1200 Hz.</p>
+      </section>
+
+      <section class="panel" aria-labelledby="h-wf">
+        <h2 id="h-wf">Waterfall <small class="muted">clique no sinal para sintonizar</small></h2>
+        <div class="wf">
+          <canvas id="wf-scale" class="wf-scale" aria-hidden="true"></canvas>
+          <div class="wf-stack">
+            <canvas id="wf"></canvas>
+            <canvas id="wf-overlay" aria-label="Waterfall: clique para sintonizar"></canvas>
+          </div>
+        </div>
+        <div class="row">
+          <label class="check"><input id="wf-auto" type="checkbox" checked /> Nível automático</label>
+          <label>Nível <input id="wf-level" type="range" min="-140" max="-20" value="-100" disabled /></label>
+          <label>Contraste <input id="wf-contrast" type="range" min="10" max="100" value="50" /></label>
+          <label>Tom (Hz) <input id="tone" type="number" min="300" max="1200" step="1" value="700" /></label>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="h-dec">
+        <h2 id="h-dec">Decoder CW</h2>
+        <div class="meters">
+          <div><span class="k">Tom</span><span id="m-tone" class="v">700 Hz</span></div>
+          <div><span class="k">AFC</span><span id="m-afc" class="v">+0,0 Hz</span></div>
+          <div><span class="k">WPM</span><span id="m-wpm" class="v">—</span></div>
+          <div><span class="k">SNR</span><span id="m-snr" class="v">—</span></div>
+          <div><span class="k">Tecla</span><span id="m-key" class="led" aria-label="tecla"></span></div>
+        </div>
+        <div class="row">
+          <label class="check"><input id="afc" type="checkbox" checked /> AFC</label>
+          <label>Redução de ruído <select id="nr"></select></label>
+          <button id="btn-clear">Limpar texto</button>
+          <button id="btn-to-log" title="Copia o texto selecionado para o indicativo do log">Seleção → indicativo</button>
+        </div>
+        <pre id="decoded" class="decoded" aria-live="polite"></pre>
+      </section>
+
+      <section class="panel" aria-labelledby="h-send">
+        <h2 id="h-send">Sender <small class="muted">pré-visualização local (sidetone), sem transmissão</small></h2>
+        <div class="row">
+          <input id="send-text" class="grow" type="text" value="CQ CQ DE PT2VHF PT2VHF K" aria-label="Texto para enviar" />
+        </div>
+        <div class="row">
+          <label>WPM <input id="send-wpm" type="number" min="5" max="50" value="20" /></label>
+          <label>Farnsworth <input id="send-fw" type="number" min="0" max="50" value="0" title="0 = desligado" /></label>
+          <label>Tom (Hz) <input id="send-tone" type="number" min="300" max="1200" value="700" /></label>
+          <button id="btn-play" class="primary">Ouvir</button>
+          <button id="btn-play-stop">Parar</button>
+          <label>SNR do WAV (dB) <input id="send-snr" type="number" min="-20" max="60" value="10" title="Vazio = sem ruído" /></label>
+          <button id="btn-wav" title="Gera um arquivo de teste para a entrada por arquivo">Baixar WAV de teste</button>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="h-log">
+        <h2 id="h-log">Log de QSOs <small class="muted">salvo só neste navegador (IndexedDB)</small></h2>
+        <form id="log-form" class="log-form">
+          <label>Data/hora UTC <input name="datetime" type="text" placeholder="AAAA-MM-DDTHH:MM:SSZ" /></label>
+          <label>Freq. (kHz) <input name="freq" type="number" step="0.1" min="1" value="7025.0" required /></label>
+          <label>Indicativo <input name="call" type="text" required autocapitalize="characters" /></label>
+          <label>RST env. <input name="rstSent" type="text" value="599" required /></label>
+          <label>RST rec. <input name="rstRcvd" type="text" value="599" required /></label>
+          <label>Nome <input name="name" type="text" /></label>
+          <label>QTH <input name="qth" type="text" /></label>
+          <label class="grow">Notas <input name="notes" type="text" /></label>
+          <button type="submit" class="primary">Salvar QSO</button>
+        </form>
+        <p id="log-msg" class="muted"></p>
+        <div class="row">
+          <button id="btn-export">Exportar ADIF</button>
+          <label class="file">Importar ADIF <input id="import" type="file" accept=".adi,.adif,text/plain" /></label>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>UTC</th><th>kHz</th><th>Indicativo</th><th>Env.</th><th>Rec.</th><th>Nome</th><th>QTH</th><th>Notas</th><th></th></tr></thead>
+            <tbody id="log-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+    <div id="update" class="update" hidden>Nova versão disponível. <button id="btn-update">Atualizar</button></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
