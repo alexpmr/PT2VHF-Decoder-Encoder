@@ -8,6 +8,11 @@
  */
 import { findPeak } from './afc';
 
+/** Até onde o pico conta como "na sintonia" (Hz). */
+const NEAR_HZ = 20;
+/** Busca local antes da busca na faixa toda (Hz). */
+const LOCAL_HZ = 80;
+
 export interface AutoTuneOptions {
   minHz: number;
   maxHz: number;
@@ -72,16 +77,20 @@ export class AutoTuner {
     const band = Array.from(held.subarray(lo, hi + 1)).sort((a, b) => a - b);
     const floor = band[Math.floor(band.length / 2)] as number;
 
-    // Já há sinal no tom atual? Então fica.
-    const k = Math.round(toneHz / binHz);
-    let atTone = -Infinity;
-    for (let i = k - 2; i <= k + 2; i++) atTone = Math.max(atTone, held[i] ?? -Infinity);
-    if (atTone - floor >= this.minProm - 3) {
+    // Há um pico de verdade na sintonia atual (não só o "vazamento" de um tom vizinho)? Então fica.
+    const near = findPeak(held, binHz, toneHz, NEAR_HZ);
+    if (near && near.db - floor >= this.minProm - 3 && Math.abs(near.frequencyHz - toneHz) < NEAR_HZ - binHz) {
       this.candidateSec = 0;
       return null;
     }
 
-    const peak = findPeak(held, binHz, (this.opts.minHz + this.opts.maxHz) / 2, (this.opts.maxHz - this.opts.minHz) / 2);
+    // Senão: primeiro um sinal perto (correção grossa), depois qualquer sinal na faixa.
+    const lo2 = Math.max(this.opts.minHz, toneHz - LOCAL_HZ);
+    const hi2 = Math.min(this.opts.maxHz, toneHz + LOCAL_HZ);
+    let peak = hi2 > lo2 ? findPeak(held, binHz, (lo2 + hi2) / 2, (hi2 - lo2) / 2) : null;
+    if (!peak || peak.db - floor < this.minProm) {
+      peak = findPeak(held, binHz, (this.opts.minHz + this.opts.maxHz) / 2, (this.opts.maxHz - this.opts.minHz) / 2);
+    }
     if (!peak || peak.db - floor < this.minProm) {
       this.candidateSec = 0;
       return null;

@@ -131,10 +131,15 @@ async function applySettings(): Promise<void> {
 
 btnMic.addEventListener('click', async () => {
   try {
-    await engine.startMic(deviceSel.value || undefined, currentTone());
+    const voiceFilters = await engine.startMic(deviceSel.value || undefined, currentTone());
     await applySettings();
     await refreshDevices();
-    setInputStatus(`Recebendo áudio ao vivo a ${engine.sampleRate} Hz.`);
+    if (voiceFilters.length) {
+      // Esses filtros são feitos para voz e apagam ou picotam o tom de CW.
+      setInputStatus(`Atenção: ${voiceFilters.join(', ')} continuam ligados nesta entrada e podem apagar o CW. Desligue as melhorias de áudio do microfone no Windows (Configurações › Sistema › Som › microfone › Melhorias de áudio) ou use a entrada de linha da placa de som.`, true);
+    } else {
+      setInputStatus(`Recebendo áudio ao vivo a ${engine.sampleRate} Hz.`);
+    }
     setRunning(true);
   } catch (err) {
     setInputStatus(`Não foi possível abrir a entrada de áudio: ${(err as Error).message}`, true);

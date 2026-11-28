@@ -24,6 +24,11 @@
  * apagadas (o decoder mantém o último valor bom), mas a manipulação de uma
  * estação vizinha, que dura mais, não. Custa 20 ms de atraso.
  *
+ * Compensação de peso: eco da sala, filtro do rádio e keyer com "weight"
+ * alongam as marcas e encurtam os espaços na mesma medida. Num CW correto o
+ * ponto e o espaço entre elementos têm a mesma duração; a diferença medida
+ * entre eles (metade para cada lado) é descontada das marcas e somada aos espaços.
+ *
  * AFC fino: discriminador de fase entre blocos consecutivos durante as marcas;
  * corrige o NCO e acompanha a deriva do tom.
  */
@@ -183,6 +188,10 @@ export class CwDecoder {
   private wordThreshold: number;
   private provisional: number | null = null;
   private lastMark = Infinity;
+  // Compensação de peso (s): marca observada = verdadeira + weight; espaço = verdadeiro − weight.
+  private weight = 0;
+  private dotMarks: number[] = [];
+  private elemGaps: number[] = [];
 
   private output = '';
   private _text = '';
@@ -280,6 +289,9 @@ export class CwDecoder {
     this.wordThreshold = 5 * this.dot;
     this.provisional = null;
     this.lastMark = Infinity;
+    this.weight = 0;
+    this.dotMarks = [];
+    this.elemGaps = [];
     this._text = '';
     this.keyState = false;
     this.rawState = false;
@@ -505,7 +517,7 @@ export class CwDecoder {
     // Espaço em curso: fecha o caractere assim que passar do limiar.
     if (!this.keyState) {
       const elapsed = this.time - this.segStart;
-      if (!this.spaceFlushedChar && this.marks.length > 0 && elapsed > 2 * this.provisionalDot()) {
+      if (!this.spaceFlushedChar && this.marks.length > 0 && elapsed + this.weight > 2 * this.provisionalDot()) {
         this.flushChar();
         this.spaceFlushedChar = true;
       }
@@ -541,7 +553,7 @@ export class CwDecoder {
    */
   private provisionalDot(): number {
     if (this.provisional === null) {
-      this.provisional = this.ownDot() ?? this.estimateDot([...this.markHistory, ...this.marks].slice(-HISTORY));
+      this.provisional = this.ownDot() ?? this.estimateDot([...this.markHistory, ...this.marks.map((m) => this.corr(m))].slice(-HISTORY));
     }
     return this.provisional;
   }
@@ -551,20 +563,40 @@ export class CwDecoder {
    * do histórico (mudança brusca de velocidade), devolve o ponto dele.
    */
   private ownDot(): number | null {
-    const own = twoClusters(this.marks, 2);
+    const own = twoClusters(this.marks.map((m) => this.corr(m)), 2);
     if (!own) return null;
     const d = clamp(0.5 * own.low + 0.5 * (own.high / 3), MIN_DOT, MAX_DOT);
     return d / this.dot > 1.5 || this.dot / d > 1.5 ? d : null;
   }
 
+  /** Duração da marca sem o peso. */
+  private corr(m: number): number {
+    return Math.max(MIN_DOT * 0.5, m - this.weight);
+  }
+
+  private updateWeight(): void {
+    if (this.dotMarks.length < 6 || this.elemGaps.length < 6) return;
+    const w = (median(this.dotMarks) - median(this.elemGaps)) / 2;
+    this.weight = clamp(w, -0.3 * this.dot, 0.5 * this.dot);
+  }
+
   private forgetRhythm(): void {
+    this.weight = 0;
+    this.dotMarks = [];
+    this.elemGaps = [];
     this.markHistory = [];
     this.gapHistory = [];
     this.provisional = null;
   }
 
-  private onSpaceEnd(d: number): void {
+  private onSpaceEnd(raw: number): void {
+    const d = raw + this.weight;
     const afterChar = this.marks.length > 0 || this.pendingWordCheck;
+    if (this.marks.length > 0 && d <= 2 * this.provisionalDot()) {
+      // espaço entre elementos: alimenta a compensação de peso
+      this.elemGaps.push(raw);
+      if (this.elemGaps.length > HISTORY) this.elemGaps.shift();
+    }
     if (afterChar && d > 2 * this.provisionalDot()) {
       if (this.marks.length > 0) this.flushChar();
       // Espaço longo: entre caracteres ou entre palavras. Decide com o histórico
@@ -585,13 +617,21 @@ export class CwDecoder {
   private flushChar(): void {
     if (this.marks.length === 0) return;
     if (this.ownDot() !== null) this.forgetRhythm();
-    for (const m of this.marks) {
+    const marks = this.marks.map((m) => this.corr(m));
+    for (const m of marks) {
       this.markHistory.push(m);
       if (this.markHistory.length > HISTORY) this.markHistory.shift();
     }
     this.updateDot();
     const thr = Math.sqrt(this.dot * 3 * this.dot) * 1.0;
-    const code = this.marks.map((m) => (m < thr ? '.' : '-')).join('');
+    const code = marks.map((m) => (m < thr ? '.' : '-')).join('');
+    this.marks.forEach((m, i) => {
+      if (code[i] === '.') {
+        this.dotMarks.push(m);
+        if (this.dotMarks.length > HISTORY) this.dotMarks.shift();
+      }
+    });
+    this.updateWeight();
     this.marks = [];
     this.emit(decodeSymbol(code));
     this.pendingWordCheck = true;
