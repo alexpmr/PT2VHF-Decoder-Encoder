@@ -54,6 +54,7 @@ describe('plugins de redução de ruído', () => {
     const y = runNr('bandpass-spectral', sig.samples);
     const before = keyContrastDb(sig.samples, sig.segments, 0, lead);
     const after = keyContrastDb(y, sig.segments, nr.latencySamples, lead);
+    process.stdout.write(`\nNR contraste marca/espaço: antes ${before.toFixed(1)} dB, depois ${after.toFixed(1)} dB\n`);
     expect(after - before).toBeGreaterThan(10);
   });
 

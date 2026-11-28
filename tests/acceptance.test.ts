@@ -59,8 +59,9 @@ describe('aceite (simulação)', () => {
       }
       rows.push(`| QSO | 20 WPM, ${snrDb} dB (informativo) | ${SEEDS.length} | ${total} | ${errors} | ${((errors / total) * 100).toFixed(2)}% | — |`);
     }
-    console.log(
-      ['', '| Mensagem | Cenário | Sementes | Caracteres | Erros | CER | Critério |', '|---|---|---|---|---|---|---|', ...rows].join('\n'),
+    // process.stdout direto: o Vitest esconde console.log de testes que passam.
+    process.stdout.write(
+      ['', '| Mensagem | Cenário | Sementes | Caracteres | Erros | CER | Critério |', '|---|---|---|---|---|---|---|', ...rows, ''].join('\n'),
     );
     expect(rows.length).toBeGreaterThan(0);
   });

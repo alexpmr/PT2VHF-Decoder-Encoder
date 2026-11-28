@@ -61,6 +61,18 @@ describe('CwDecoder — estimativa de WPM', () => {
     expect(characterErrorRate(CQ, t1)).toBeLessThanOrEqual(0.05);
     expect(characterErrorRate(CQ, t2)).toBeLessThanOrEqual(0.1);
     expect(dec.wpm).toBeGreaterThan(30);
+    // e no sentido contrário (rápido → lento)
+    const s3 = synthesizeCw(CQ, { sampleRate: 8000, wpm: 15, frequencyHz: 700, snrDb: 15, seed: 5 });
+    const t3 = dec.process(s3.samples) + dec.flush();
+    expect(characterErrorRate(CQ, t3)).toBeLessThanOrEqual(0.1);
+    expect(dec.wpm).toBeLessThan(17);
+  });
+
+  it('decodifica Farnsworth 18/5 (espaços muito longos)', () => {
+    const r = simulate(QSO, { wpm: 18, farnsworthWpm: 5, snrDb: 12, seed: 3, jitter: 0.05 });
+    expect(characterErrorRate(QSO, r.text)).toBeLessThanOrEqual(0.05);
+    expect(r.decoder.effectiveWpm).toBeGreaterThan(4.5);
+    expect(r.decoder.effectiveWpm).toBeLessThan(5.5);
   });
 
   it('decodifica Farnsworth 18/8 sem quebrar palavras e informa a velocidade efetiva', () => {
@@ -74,13 +86,15 @@ describe('CwDecoder — estimativa de WPM', () => {
 });
 
 describe('CwDecoder — ruído e squelch', () => {
-  it('não imprime lixo com 10 s de ruído puro', () => {
-    const fs = 8000;
-    const sig = synthesizeCw('', { sampleRate: fs, wpm: 20, frequencyHz: 700, snrDb: 10, seed: 1, leadInMs: 10000, tailMs: 0 });
-    const dec = new CwDecoder({ sampleRate: fs, toneHz: 700 });
-    const out = (dec.process(sig.samples) + dec.flush()).replace(/\s/g, '');
-    expect(out.length).toBeLessThanOrEqual(2);
-  });
+  for (const seed of [1, 2, 3, 4, 5]) {
+    it(`não imprime lixo com 10 s de ruído puro (semente ${seed})`, () => {
+      const fs = 8000;
+      const sig = synthesizeCw('', { sampleRate: fs, wpm: 20, frequencyHz: 700, snrDb: 10, seed, leadInMs: 10000, tailMs: 0 });
+      const dec = new CwDecoder({ sampleRate: fs, toneHz: 700 });
+      const out = (dec.process(sig.samples) + dec.flush()).replace(/\s/g, '');
+      expect(out.length).toBeLessThanOrEqual(2);
+    });
+  }
 });
 
 describe('CwDecoder — AFC', () => {

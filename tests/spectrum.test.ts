@@ -36,8 +36,9 @@ describe('fft', () => {
   });
 
   it('janela Hann: zero na ponta e 1 no centro', () => {
-    const w = hannWindow(8);
+    const w = hannWindow(9);
     expect(w[0]).toBeCloseTo(0, 9);
+    expect(w[8]).toBeCloseTo(0, 9);
     expect(w[4]).toBeCloseTo(1, 9);
   });
 });
