@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#0b1320"/>
+  <g fill="#ffb020">
+    <rect x="96" y="228" width="56" height="56" rx="28"/>
+    <rect x="176" y="228" width="160" height="56" rx="28"/>
+    <rect x="360" y="228" width="56" height="56" rx="28"/>
+  </g>
+  <text x="256" y="400" font-family="monospace" font-size="72" font-weight="700" fill="#e6edf7" text-anchor="middle">PT2VHF</text>
+</svg>
