@@ -1,0 +1,48 @@
+name: Instalador Windows (teste)
+
+# Gera o instalador NSIS do app desktop (Electron) para TESTE.
+# O .exe fica como artefato do workflow (14 dias). Não cria release, tag
+# nem publica no site; isso só acontece com autorização explícita.
+# O instalador NÃO é assinado: o Windows SmartScreen vai exibir um aviso.
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: win-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Testes (unitários e simulações)
+        run: npm test
+      - name: Gerar instalador NSIS
+        run: npm run dist:win
+      - name: SHA-256
+        shell: pwsh
+        run: |
+          Get-ChildItem release -Filter 'PT2VHF-CW-Setup-*.exe' | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Tee-Object -FilePath release/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PT2VHF-CW-Setup-windows-x64
+          path: |
+            release/PT2VHF-CW-Setup-*.exe
+            release/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error

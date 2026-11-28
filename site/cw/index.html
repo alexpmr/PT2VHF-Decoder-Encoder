@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PT2VHF CW — decodificador Morse com waterfall, AFC e log ADIF</title>
+  <meta name="description" content="PT2VHF Morse Decode &amp; Sender: decodificador CW pela placa de som com waterfall, sintonia automática (AFC), redução de ruído e log ADIF. Versão de teste para Windows.">
+  <link rel="canonical" href="https://www.pt2vhf.com/cw">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="PT2VHF CW — Morse Decode &amp; Sender">
+  <meta property="og:description" content="Decodificador CW com waterfall, AFC, redução de ruído e log ADIF. Versão de teste para Windows.">
+  <meta property="og:url" content="https://www.pt2vhf.com/cw">
+  <meta property="og:image" content="https://www.pt2vhf.com/assets/img/cw/cw-decodificando.png">
+  <meta name="theme-color" content="#0b1220">
+  <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/assets/css/style.css?v=20261124-speed">
+  <link rel="stylesheet" href="/assets/css/aprs-language-menu.css?v=20261106-aprs1158">
+  <style>
+    /* PT2VHF CW: mesmos componentes visuais da página do Speed Alert. */
+    .cw-features{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+    .cw-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px}
+    .cw-card h3{margin:0 0 8px;font-size:1.08rem}.cw-card p{margin:0;color:var(--muted);line-height:1.6}
+    .cw-card .tag{display:inline-block;margin-bottom:8px;font-size:.75rem;font-weight:700;letter-spacing:.04em;border-radius:999px;padding:2px 10px;background:var(--accent);color:#06111c}
+    .cw-card .tag.soon{background:transparent;color:var(--muted);border:1px solid var(--border)}
+    .cw-shots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+    .cw-shots figure{margin:0;text-align:center}
+    .cw-shots img{width:100%;height:auto;border-radius:14px;border:1px solid var(--border);box-shadow:0 8px 24px rgba(0,0,0,.35)}
+    .cw-shots figcaption{margin-top:10px;color:var(--muted);font-size:.92rem}
+    .cw-download{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:24px;align-items:start}
+    .cw-hash{word-break:break-all;font-size:.82rem;color:var(--muted)}
+    .cw-steps{margin:0 0 14px;padding-left:1.4rem;line-height:1.7}
+    .cw-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:18px 0}
+    .cw-stats .stat-number{font-size:2rem;font-weight:800;color:var(--accent)}
+    .cw-table{width:100%;border-collapse:collapse;margin-top:8px}.cw-table th,.cw-table td{border-bottom:1px solid var(--border);text-align:left;padding:10px}
+    .cw-table th:last-child,.cw-table td:last-child{text-align:right}
+    .cw-note{margin-top:14px;color:var(--muted);font-size:.88rem}
+    @media(max-width:900px){.cw-features{grid-template-columns:1fr 1fr}.cw-download,.cw-shots{grid-template-columns:1fr}}
+    @media(max-width:600px){.cw-features,.cw-stats{grid-template-columns:1fr}}
+  </style>
+</head>
+<body class="cw-page" data-own-title>
+  <a class="skip" href="#conteudo">Pular para o conteúdo</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/" aria-label="PT2VHF, início">
+        <img src="/assets/img/favicon.svg" alt="" width="32" height="32">
+        <span>PT2VHF</span>
+      </a>
+
+      <nav id="site-nav" class="site-nav" aria-label="Principal">
+        <a class="site-nav-home" href="/">Início</a>
+        <details class="site-nav-projects">
+          <summary class="site-nav-projects-label" aria-label="Projetos">Projetos <span class="site-nav-caret" aria-hidden="true">▾</span></summary>
+          <div class="site-nav-dropdown">
+            <a href="/aprs">APRS Client</a>
+            <a href="/aprs-android">APRS Android</a>
+            <a href="/prop">Prop Tool</a>
+            <a href="/mesh">Mesh Analyzer</a>
+            <a href="/sat">SAT Tool</a>
+            <a href="/sdr">SDR Tool</a>
+            <a href="/prog">Prog Tool</a>
+            <a href="/qsl">QSL Manager</a>
+            <a href="/speed">Speed Alert</a>
+            <a href="/sonde">Sonde Finder</a>
+            <a href="/cw" aria-current="page">CW Decoder</a>
+          </div>
+        </details>
+        <a class="site-nav-about" href="/sobre">Sobre</a>
+        <a class="site-nav-contact" href="/contato">Contato</a>
+      </nav>
+      <div class="header-controls">
+      <button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" aria-label="Abrir menu">
+        <span></span><span></span><span></span>
+      </button>
+      </div>
+    </div>
+  </header>
+  <main id="conteudo">
+    <section class="hero program-hero" id="topo">
+      <div class="hero-wave" aria-hidden="true"></div>
+      <div class="container hero-inner">
+        <nav class="breadcrumb" aria-label="Você está aqui">
+          <a href="/">Início</a><span aria-hidden="true">/</span><span aria-current="page">CW Decoder</span>
+        </nav>
+        <p class="eyebrow mono">WINDOWS · CW · WATERFALL · ADIF</p>
+        <h1>PT2VHF Morse Decode &amp; Sender</h1>
+        <p class="lead">Decodificador de CW pela placa de som, com waterfall, sintonia automática (AFC), redução de ruído e log local com exportação ADIF. Em desenvolvimento: controle do rádio por CAT, SDR, transmissão e QSO assistido por IA.</p>
+        <p class="mono" role="status" style="margin: 0.75rem 0 1rem; color: #f9ce79;">Versão de TESTE (0.1.0-beta.1). Apenas recepção: este app ainda não transmite.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary btn-lg" href="#download">Baixar para Windows</a>
+          <a class="btn btn-ghost btn-lg" href="#recursos">Conhecer os recursos</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="recursos" aria-labelledby="features-title">
+      <div class="container">
+        <div class="section-head"><h2 id="features-title">Recursos</h2></div>
+        <div class="cw-features">
+          <article class="cw-card"><span class="tag">Nesta versão</span><h3>Decoder CW adaptativo</h3><p>Estima a velocidade de 5 a 50 WPM sozinho, inclusive com espaçamento Farnsworth, e reconhece letras, números, pontuação e prosigns (AR, SK, BT, KN, BK).</p></article>
+          <article class="cw-card"><span class="tag">Nesta versão</span><h3>Waterfall e AFC</h3><p>Clique no sinal para sintonizar. O AFC encontra o pico do tom e acompanha a deriva de frequência durante o QSO.</p></article>
+          <article class="cw-card"><span class="tag">Nesta versão</span><h3>Redução de ruído</h3><p>Filtro passa-banda que segue o tom, com subtração espectral. Os algoritmos entram como plugins, para acompanhar o que a comunidade tem de melhor.</p></article>
+          <article class="cw-card"><span class="tag">Nesta versão</span><h3>Log local e ADIF</h3><p>Registre os QSOs no computador e exporte em ADIF para QRZ, LoTW, Club Log e outros loggers.</p></article>
+          <article class="cw-card"><span class="tag">Nesta versão</span><h3>Gerador de CW de teste</h3><p>Gere um arquivo WAV com CW, ruído e deriva para testar o decoder sem rádio, e ouça o sidetone local.</p></article>
+          <article class="cw-card"><span class="tag soon">Em breve</span><h3>CAT, SDR e IA</h3><p>Controle do rádio por CAT, receptores SDR, transmissão com a cadência do correspondente, decodificação com IA no meio do QRM e QSO assistido.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="telas" aria-labelledby="shots-title">
+      <div class="container">
+        <div class="section-head"><h2 id="shots-title">Telas do app</h2></div>
+        <div class="cw-shots">
+          <figure><img src="/assets/img/cw/cw-waterfall.png" width="1280" height="900" loading="lazy" alt="Waterfall mostrando o tom CW em 700 Hz sintonizado, com o decoder começando a mostrar CQ CQ DE PT"><figcaption>Waterfall com o tom sintonizado e o decoder em ação</figcaption></figure>
+          <figure><img src="/assets/img/cw/cw-decodificando.png" width="1280" height="900" loading="lazy" alt="Decoder com o texto CQ CQ DE PT2VHF PT2VHF K, tom de 700 Hz, AFC de +0,2 Hz, 20 WPM e SNR de 27 dB"><figcaption>Mensagem decodificada: tom, AFC, WPM e SNR medidos</figcaption></figure>
+        </div>
+        <p class="cw-note">Telas capturadas no app Windows decodificando um sinal CW sintético de teste (20 WPM).</p>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="download" aria-labelledby="download-title">
+      <div class="container cw-download">
+        <div>
+          <h2 id="download-title">Download para Windows (teste)</h2>
+          <p><strong>Versão 0.1.0-beta.1</strong> · Windows 10 e 11, 64 bits · cerca de 120 MB</p>
+          <p>
+            <a class="btn btn-primary btn-lg" href="/download.php?product=cw&amp;file=PT2VHF-CW-Setup-0.1.0-beta.1.exe">Baixar instalador (.exe)</a>
+          </p>
+          <p class="mono cw-hash">SHA-256: 09f15917b2c7205f34f8a38580ae5dac4c946b30039fd5503cbb857cdbbc5f18</p>
+          <h3>Como instalar</h3>
+          <ol class="cw-steps">
+            <li>Baixe e abra o instalador <code>PT2VHF-CW-Setup-0.1.0-beta.1.exe</code>.</li>
+            <li>O instalador ainda não tem assinatura digital. Se o Windows mostrar "O Windows protegeu o computador", clique em <strong>Mais informações</strong> e depois em <strong>Executar assim mesmo</strong>.</li>
+            <li>Escolha a pasta e conclua. O atalho "PT2VHF CW" aparece na área de trabalho e no menu Iniciar.</li>
+            <li>Ligue a saída de áudio do rádio (ou a interface USB) na entrada da placa de som, clique em <strong>Iniciar áudio</strong> e permita o uso do microfone.</li>
+          </ol>
+        </div>
+        <div class="cw-card">
+          <h3>Antes de testar</h3>
+          <p>Esta é uma versão para testadores. O decoder foi validado com sinais sintéticos; os testes com rádio real são justamente o que precisamos de você.</p>
+          <p style="margin-top:10px">Encontrou um problema? Abra uma issue no <a href="https://github.com/alexpmr/PT2VHF-Decoder-Encoder/issues" target="_blank" rel="noopener">GitHub</a> ou fale pela página de <a href="/contato">contato</a>, informando rádio, interface de áudio e velocidade do sinal.</p>
+          <p style="margin-top:10px">Código aberto (licença MIT).</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="instalacoes" aria-labelledby="stats-title">
+      <div class="container">
+        <h2 id="stats-title">Usuários e países</h2>
+        <p class="sub" id="stats-state">As estatísticas de uso chegarão com a atualização automática do app. Os dados só serão enviados mediante participação voluntária.</p>
+        <div class="cw-stats">
+          <div class="cw-card"><div class="stat-number" id="total">—</div><div class="sub">instalações identificadas</div></div>
+          <div class="cw-card"><div class="stat-number" id="active30">—</div><div class="sub">ativas em 30 dias</div></div>
+          <div class="cw-card"><div class="stat-number" id="countries">—</div><div class="sub">países identificados</div></div>
+        </div>
+        <table class="cw-table" aria-label="Instalações por país"><thead><tr><th>País</th><th>Instalações</th></tr></thead><tbody id="country-rows"><tr><td colspan="2">Estatísticas ainda não disponíveis</td></tr></tbody></table>
+        <p class="cw-note">Contagem anônima e agregada. Nenhum indicativo, log, áudio ou localização é enviado.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p>© <span id="year">2026</span> PT2VHF. Todos os direitos reservados.</p>
+      <p class="mono">73 de PT2VHF</p>
+    </div>
+  </footer>
+  <script src="/assets/js/main.js?v=20261124-speed2"></script>
+  <script>
+  // Estatísticas de uso do PT2VHF CW (cw_stats.php). Enquanto o endpoint não existir, mantém os traços.
+  (function () {
+    fetch('/cw_stats.php', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw Error('sem dados'); return r.json(); }).then(function (d) {
+      document.getElementById('total').textContent = d.totalUnique ?? 0;
+      document.getElementById('active30').textContent = d.active30 ?? 0;
+      document.getElementById('countries').textContent = d.countryCount ?? 0;
+      document.getElementById('stats-state').textContent = 'Instalações com telemetria de atualização voluntária.';
+      var rows = document.getElementById('country-rows'); rows.textContent = '';
+      if (!(d.countries || []).length) { var tr = document.createElement('tr'); var td = document.createElement('td'); td.colSpan = 2; td.textContent = 'Ainda sem registros por país'; tr.appendChild(td); rows.appendChild(tr); return; }
+      (d.countries || []).forEach(function (c) { var tr = document.createElement('tr'); var a = document.createElement('td'); a.textContent = c.name; var b = document.createElement('td'); b.textContent = c.count; tr.append(a, b); rows.appendChild(tr); });
+    }).catch(function () { /* endpoint ainda não publicado: mantém o texto padrão */ });
+  })();
+  </script>
+  <script src="/assets/js/visit.js?v=20261123-stats" defer></script>
+</body>
+</html>

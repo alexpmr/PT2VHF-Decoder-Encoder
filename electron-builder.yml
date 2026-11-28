@@ -1,0 +1,28 @@
+# Instalador Windows (NSIS) do PT2VHF CW — build de TESTE, sem assinatura de código.
+appId: com.pt2vhf.cw
+productName: PT2VHF CW
+copyright: Copyright © 2026 PT2VHF
+directories:
+  output: release
+  buildResources: public
+files:
+  - desktop/**
+  - dist-desktop/**
+  - package.json
+  - "!**/*.map"
+asar: true
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: public/icon-512.png
+  artifactName: PT2VHF-CW-Setup-${version}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: PT2VHF CW
+  uninstallDisplayName: PT2VHF CW ${version}
+publish: null
