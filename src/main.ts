@@ -59,6 +59,7 @@ wfAuto.addEventListener('change', () => {
 waterfall.onAutoLevel = (lvl) => (wfLevel.value = String(Math.round(lvl)));
 $<HTMLInputElement>('wf-contrast').addEventListener('input', (e) => (waterfall.contrast = Number((e.target as HTMLInputElement).value)));
 $<HTMLInputElement>('afc').addEventListener('change', (e) => engine.send({ type: 'afc', enabled: (e.target as HTMLInputElement).checked }));
+$<HTMLInputElement>('autotune').addEventListener('change', (e) => engine.send({ type: 'autotune', enabled: (e.target as HTMLInputElement).checked }));
 nrSel.addEventListener('change', () => engine.send({ type: 'nr', id: nrSel.value }));
 monitor.addEventListener('change', () => engine.setMonitor(monitor.checked));
 $('btn-clear').addEventListener('click', () => {
@@ -84,6 +85,8 @@ function showStatus(s: StatusEvent): void {
   $('m-snr').textContent = s.signal ? `${fmt(s.snrDb, 0)} dB` : '—';
   $('m-key').classList.toggle('on', s.keyDown);
   waterfall.setMarkers(s.tunedHz, s.toneHz);
+  // A sintonia automática pode mudar a frequência: mantém o campo em dia (sem atrapalhar quem está digitando).
+  if (document.activeElement !== toneInput) toneInput.value = String(Math.round(s.tunedHz));
 }
 
 engine.onEvent = (e) => {
@@ -122,6 +125,7 @@ async function applySettings(): Promise<void> {
   engine.setMonitor(monitor.checked);
   engine.send({ type: 'tune', hz: currentTone() });
   engine.send({ type: 'afc', enabled: $<HTMLInputElement>('afc').checked });
+  engine.send({ type: 'autotune', enabled: $<HTMLInputElement>('autotune').checked });
   engine.send({ type: 'nr', id: nrSel.value });
 }
 

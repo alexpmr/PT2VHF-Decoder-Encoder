@@ -19,6 +19,11 @@
  *     (entre caracteres/entre palavras), o que também cobre Farnsworth.
  *  6. Tabela Morse.
  *
+ * Noise blanker: estalos (QRN) são rajadas curtas de energia fora do canal.
+ * Cada bloco é comparado com o piso dessa energia; rajadas de até 15 ms são
+ * apagadas (o decoder mantém o último valor bom), mas a manipulação de uma
+ * estação vizinha, que dura mais, não. Custa 20 ms de atraso.
+ *
  * AFC fino: discriminador de fase entre blocos consecutivos durante as marcas;
  * corrige o NCO e acompanha a deriva do tom.
  */
@@ -54,6 +59,16 @@ const HISTORY = 24;
 const NOISE_WINDOW_SEC = 3;
 const NOISE_PERCENTILE = 0.2;
 const MAX_SMOOTH = 8;
+/** Atraso do noise blanker, em blocos (precisa ver o fim da rajada). */
+const NB_DELAY = 4;
+/** Rajada mais longa tratada como estalo, em blocos (15 ms). */
+const NB_MAX_BURST = 3;
+/** Energia fora do canal acima do piso que conta como rajada (10 dB). */
+const NB_RATIO = 10;
+/** ...e também comparável à energia no canal: o vazamento das bordas do próprio sinal fica ~20 dB abaixo. */
+const NB_VS_CHANNEL = 0.3;
+/** Piso de ruído medido antes de liberar a decodificação (s). */
+const WARMUP_SEC = 0.5;
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 
@@ -115,6 +130,22 @@ export class CwDecoder {
   private accI = 0;
   private accQ = 0;
   private accN = 0;
+  private accW = 0;
+  // Noise blanker: fila de blocos (I, Q, energia fora do canal) e piso dessa energia.
+  private readonly nbI = new Float64Array(8);
+  private readonly nbQ = new Float64Array(8);
+  private readonly nbW = new Float64Array(8);
+  private readonly nbOut = new Float64Array(8);
+  private readonly nbHigh: boolean[] = new Array<boolean>(8).fill(false);
+  private nbCount = 0;
+  private nbRingUntil = -1;
+  private readonly nbRing: Float64Array;
+  private nbPos = 0;
+  private nbFilled = 0;
+  private nbFloor = 0;
+  private holdI = 0;
+  private holdQ = 0;
+  private warmupBlocks: number;
   private prevI = 0;
   private prevQ = 0;
   private prevMark = false;
@@ -172,6 +203,8 @@ export class CwDecoder {
     this.userHz = clamp(opts.toneHz, this.minHz, this.maxHz);
     this.ncoHz = this.userHz;
     this.noiseRing = new Float64Array(Math.round(NOISE_WINDOW_SEC / this.blockSec));
+    this.nbRing = new Float64Array(this.noiseRing.length);
+    this.warmupBlocks = Math.round(WARMUP_SEC / this.blockSec);
     const channel = opts.channelHz ?? 100;
     const section = (q: number) => {
       const b = new Biquad();
@@ -213,7 +246,7 @@ export class CwDecoder {
 
   /** Há sinal acima do squelch? */
   get signalPresent(): boolean {
-    return this.markLevel > this.noiseLevel * this.squelchRatio;
+    return this.noiseFilled >= this.warmupBlocks && this.markLevel > this.noiseLevel * this.squelchRatio;
   }
 
   /** Relação marca/ruído da envoltória, em dB. */
@@ -231,10 +264,11 @@ export class CwDecoder {
     return this._text;
   }
 
-  /** Nova sintonia do operador. Zera a correção do AFC. */
+  /** Nova sintonia (operador ou sintonia automática). Zera a correção do AFC e descarta o caractere em montagem. */
   setTone(hz: number): void {
     this.userHz = clamp(hz, this.minHz, this.maxHz);
     this.ncoHz = this.userHz;
+    this.marks = [];
   }
 
   reset(): void {
@@ -260,6 +294,7 @@ export class CwDecoder {
     const w = (2 * Math.PI) / this.sampleRate;
     for (let i = 0; i < samples.length; i++) {
       const x = samples[i] as number;
+      this.accW += x * x;
       const bi = (this.chI[1] as Biquad).process((this.chI[0] as Biquad).process(x * Math.cos(this.phase)));
       const bq = (this.chQ[1] as Biquad).process((this.chQ[0] as Biquad).process(-x * Math.sin(this.phase)));
       this.accI += bi;
@@ -273,6 +308,9 @@ export class CwDecoder {
 
   /** Fim do fluxo: fecha o caractere pendente. */
   flush(): string {
+    // Esvazia a fila do noise blanker.
+    for (let j = Math.max(0, this.nbCount - NB_DELAY); j < this.nbCount; j++) this.emitBlock(j, this.nbCount + NB_DELAY);
+    this.nbCount = 0;
     if (this.keyState) {
       this.onMarkEnd(this.time - this.segStart);
       this.keyState = false;
@@ -300,9 +338,67 @@ export class CwDecoder {
     const scale = 2 / this.accN;
     const zi = this.accI * scale;
     const zq = this.accQ * scale;
+    const power = this.accW / this.accN;
     this.accI = 0;
     this.accQ = 0;
+    this.accW = 0;
     this.accN = 0;
+
+    const n = this.nbCount++;
+    const slot = n & 7;
+    this.nbI[slot] = zi;
+    this.nbQ[slot] = zq;
+    this.nbW[slot] = power;
+    // Energia fora do canal do bloco anterior (agora que já se conhece o seguinte).
+    if (n >= 2) {
+      const p = (n - 1) & 7;
+      let inCh = 0;
+      for (const j of [n - 2, n - 1, n]) inCh = Math.max(inCh, ((this.nbI[j & 7] as number) ** 2 + (this.nbQ[j & 7] as number) ** 2) / 2);
+      const out = Math.max(0, (this.nbW[p] as number) - inCh);
+      this.nbOut[p] = out;
+      this.nbHigh[p] = this.nbFilled >= 40 && out > NB_RATIO * this.nbFloor && out > NB_VS_CHANNEL * inCh;
+      this.nbRing[this.nbPos] = out;
+      this.nbPos = (this.nbPos + 1) % this.nbRing.length;
+      this.nbFilled = Math.min(this.nbRing.length, this.nbFilled + 1);
+      if (this.nbFilled < 40 || this.nbPos % 20 === 0) {
+        const vals = Array.from(this.nbRing.subarray(0, this.nbFilled)).sort((a, b) => a - b);
+        this.nbFloor = vals[Math.floor(vals.length / 2)] as number;
+      }
+    }
+    if (n >= NB_DELAY) this.emitBlock(n - NB_DELAY, n - 1);
+  }
+
+  /** Decide se o bloco `d` é estalo (conhecendo rajadas até `known`) e passa ao detector. */
+  private emitBlock(d: number, known: number): void {
+    const high = (j: number) => j >= 0 && j <= known && j > d - 8 && (this.nbHigh[j & 7] as boolean);
+    let blank = d <= this.nbRingUntil;
+    if (high(d)) {
+      let s = d;
+      while (high(s - 1) && d - s < NB_MAX_BURST) s--;
+      let e = d;
+      while (high(e + 1) && e - s < NB_MAX_BURST) e++;
+      // Curta e destacada dos blocos vizinhos (um sinal contínuo forte nunca é).
+      let peak = 0;
+      for (let j = s; j <= e; j++) peak = Math.max(peak, this.nbOut[j & 7] as number);
+      const around = Math.max(this.nbFloor, s > 0 ? (this.nbOut[(s - 1) & 7] as number) : 0, this.nbOut[(e + 1) & 7] as number);
+      if (e - s + 1 <= NB_MAX_BURST && e < known && peak > NB_RATIO * around) {
+        blank = true;
+        this.nbRingUntil = Math.max(this.nbRingUntil, e + 4); // o filtro de canal ainda "toca" ~20 ms
+      }
+    }
+    let zi = this.nbI[d & 7] as number;
+    let zq = this.nbQ[d & 7] as number;
+    if (blank) {
+      zi = this.holdI;
+      zq = this.holdQ;
+    } else {
+      this.holdI = zi;
+      this.holdQ = zq;
+    }
+    this.coreBlock(zi, zq, blank);
+  }
+
+  private coreBlock(zi: number, zq: number, blanked: boolean): void {
     this.time += this.blockSec;
 
     const mag = Math.hypot(zi, zq);
@@ -324,11 +420,11 @@ export class CwDecoder {
     }
     const env = Math.hypot(si, sq) / k;
 
-    this.updateLevels(env);
+    if (!blanked) this.updateLevels(env);
 
     // AFC fino: diferença de fase entre blocos consecutivos de marca.
     const isMarkBlock = this.signalPresent && this.keyState && mag > this.thresholdOn();
-    if (this.afcEnabled && isMarkBlock && this.prevMark) {
+    if (this.afcEnabled && !blanked && isMarkBlock && this.prevMark) {
       const re = zi * this.prevI + zq * this.prevQ;
       const im = zq * this.prevI - zi * this.prevQ;
       const dphi = Math.atan2(im, re);
@@ -364,6 +460,11 @@ export class CwDecoder {
       this.blocksSinceNoiseUpdate = 0;
       const vals = Array.from(this.noiseRing.subarray(0, this.noiseFilled)).sort((a, b) => a - b);
       this.noiseLevel = vals[Math.floor(vals.length * NOISE_PERCENTILE)] as number;
+    }
+    // Aquecimento: só mede o ruído (estalos e transitórios do início não contam como sinal).
+    if (this.noiseFilled < this.warmupBlocks) {
+      this.markLevel = this.noiseLevel;
+      return;
     }
     // Nível de marca: ataque rápido, acompanha a média durante marcas e decai
     // devagar (~2 s) durante espaços.
