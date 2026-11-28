@@ -6,7 +6,7 @@ import type { StatusEvent } from './audio/messages';
 import { synthesizeCw } from './dsp/cwSynth';
 import { listNoiseReducers } from './dsp/nr/registry';
 import { encodeWav } from './dsp/wav';
-import { exportAdif, parseAdif } from './log/adif';
+import { exportAdif, parseAdifFile } from './log/adif';
 import { nowUtc, type Qso } from './log/qso';
 import { QsoRepository } from './log/qsoRepository';
 import { clampTone } from './ui/waterfallMath';
@@ -307,7 +307,7 @@ $<HTMLInputElement>('import').addEventListener('change', async (e) => {
   const file = input.files?.[0];
   input.value = '';
   if (!file || !repo) return;
-  const qsos = parseAdif(await file.text());
+  const { qsos, skippedNonCw } = parseAdifFile(new Uint8Array(await file.arrayBuffer()));
   let ok = 0;
   let fail = 0;
   for (const q of qsos) {
@@ -318,7 +318,7 @@ $<HTMLInputElement>('import').addEventListener('change', async (e) => {
       fail++;
     }
   }
-  setLogMsg(`Importados ${ok} QSO(s)${fail ? `, ${fail} rejeitado(s) por dados inválidos` : ''}.`, fail > 0);
+  setLogMsg(`Importados ${ok} QSO(s)${fail ? `, ${fail} rejeitado(s) por dados inválidos` : ''}${skippedNonCw ? `, ${skippedNonCw} ignorado(s) por não serem CW` : ''}.`, fail > 0);
   await renderLog();
 });
 

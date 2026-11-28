@@ -4,7 +4,9 @@
  * Cadeia:
  *  1. Detecção do tom: oscilador local (NCO) na frequência sintonizada, mistura
  *     para banda base (I/Q) e integração em blocos de 5 ms. Equivale a um
- *     Goertzel deslizante, com largura de banda de ~200 Hz.
+ *     Goertzel deslizante. Antes da integração, I e Q passam por um filtro de
+ *     canal (passa-baixas Butterworth de 4ª ordem), que acompanha o NCO e
+ *     rejeita estações vizinhas (QRM) a partir de ~150 Hz do tom.
  *  2. Envoltória: módulo de I/Q, suavizado por média móvel de k blocos, com k
  *     adaptado à velocidade (aprox. 1/3 do ponto).
  *  3. Limiar adaptativo com histerese: piso de ruído (percentil 20 dos últimos
@@ -20,6 +22,7 @@
  * AFC fino: discriminador de fase entre blocos consecutivos durante as marcas;
  * corrige o NCO e acompanha a deriva do tom.
  */
+import { Biquad } from './biquad';
 import { decodeSymbol } from './morse';
 
 export interface CwDecoderOptions {
@@ -37,6 +40,8 @@ export interface CwDecoderOptions {
   initialWpm?: number;
   /** relação mínima marca/ruído (amplitude) para decodificar. Padrão 6 (15,6 dB) */
   squelchRatio?: number;
+  /** meia largura do filtro de canal em banda base (Hz). Padrão 100 (canal de 200 Hz) */
+  channelHz?: number;
 }
 
 export const USEFUL_MIN_HZ = 300;
@@ -102,6 +107,9 @@ export class CwDecoder {
   private userHz: number;
   private ncoHz: number;
   private phase = 0;
+  // Filtro de canal em banda base: 2 seções biquad (Butterworth 4ª ordem) em I e em Q.
+  private readonly chI: Biquad[];
+  private readonly chQ: Biquad[];
 
   // Integração do bloco atual
   private accI = 0;
@@ -164,6 +172,14 @@ export class CwDecoder {
     this.userHz = clamp(opts.toneHz, this.minHz, this.maxHz);
     this.ncoHz = this.userHz;
     this.noiseRing = new Float64Array(Math.round(NOISE_WINDOW_SEC / this.blockSec));
+    const channel = opts.channelHz ?? 100;
+    const section = (q: number) => {
+      const b = new Biquad();
+      b.setLowpass(opts.sampleRate, channel, q);
+      return b;
+    };
+    this.chI = [section(0.5412), section(1.3066)];
+    this.chQ = [section(0.5412), section(1.3066)];
   }
 
   /** Frequência atual do tom (sintonia + correção do AFC). */
@@ -229,6 +245,7 @@ export class CwDecoder {
     this.charGap = 3 * this.dot;
     this.wordThreshold = 5 * this.dot;
     this.provisional = null;
+    this.lastMark = Infinity;
     this._text = '';
     this.keyState = false;
     this.rawState = false;
@@ -243,8 +260,10 @@ export class CwDecoder {
     const w = (2 * Math.PI) / this.sampleRate;
     for (let i = 0; i < samples.length; i++) {
       const x = samples[i] as number;
-      this.accI += x * Math.cos(this.phase);
-      this.accQ -= x * Math.sin(this.phase);
+      const bi = (this.chI[1] as Biquad).process((this.chI[0] as Biquad).process(x * Math.cos(this.phase)));
+      const bq = (this.chQ[1] as Biquad).process((this.chQ[0] as Biquad).process(-x * Math.sin(this.phase)));
+      this.accI += bi;
+      this.accQ += bq;
       this.phase += w * this.ncoHz;
       if (this.phase > Math.PI) this.phase -= 2 * Math.PI;
       if (++this.accN === this.blockLen) this.onBlock();
