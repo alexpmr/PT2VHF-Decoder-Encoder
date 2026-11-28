@@ -7,10 +7,11 @@
  * concedida, e a navegação para fora do app abre no navegador padrão (só https).
  */
 'use strict';
-const { app, BrowserWindow, protocol, session, shell, net } = require('electron');
+const { app, BrowserWindow, Menu, protocol, session, shell, net } = require('electron');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { ORIGIN, resolveInRoot, isAppUrl } = require('./paths.cjs');
+const { checkForUpdates } = require('./updater.cjs');
 
 const ROOT = path.join(__dirname, '..', 'dist-desktop');
 
@@ -46,6 +47,25 @@ function createWindow() {
   });
 
   win.loadURL(`${ORIGIN}/index.html`);
+
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      { role: 'fileMenu', label: 'Arquivo' },
+      { role: 'editMenu', label: 'Editar' },
+      { role: 'viewMenu', label: 'Exibir' },
+      { role: 'windowMenu', label: 'Janela' },
+      {
+        label: 'Ajuda',
+        submenu: [
+          { label: 'Verificar atualizações…', click: () => checkForUpdates(win, true) },
+          { label: 'Página do projeto (www.pt2vhf.com/cw)', click: () => openExternalHttps('https://www.pt2vhf.com/cw') },
+        ],
+      },
+    ]),
+  );
+
+  // OTA: checagem automática só no app instalado, alguns segundos depois de abrir.
+  if (app.isPackaged) win.webContents.once('did-finish-load', () => setTimeout(() => checkForUpdates(win), 8000));
 }
 
 app.whenReady().then(() => {

@@ -88,7 +88,7 @@
         <p class="eyebrow mono">WINDOWS · CW · WATERFALL · ADIF</p>
         <h1>PT2VHF Morse Decode &amp; Sender</h1>
         <p class="lead">Decodificador de CW pela placa de som, com waterfall, sintonia automática (AFC), redução de ruído e log local com exportação ADIF. Em desenvolvimento: controle do rádio por CAT, SDR, transmissão e QSO assistido por IA.</p>
-        <p class="mono" role="status" style="margin: 0.75rem 0 1rem; color: #f9ce79;">Versão de TESTE (0.1.0-beta.1). Apenas recepção: este app ainda não transmite.</p>
+        <p class="mono" role="status" style="margin: 0.75rem 0 1rem; color: #f9ce79;">Versão de TESTE (<span data-ota="version">0.1.0-beta.1</span>). Apenas recepção: este app ainda não transmite.</p>
         <div class="hero-actions">
           <a class="btn btn-primary btn-lg" href="#download">Baixar para Windows</a>
           <a class="btn btn-ghost btn-lg" href="#recursos">Conhecer os recursos</a>
@@ -105,6 +105,7 @@
           <article class="cw-card"><span class="tag">Nesta versão</span><h3>Redução de ruído</h3><p>Filtro passa-banda que segue o tom, com subtração espectral. Os algoritmos entram como plugins, para acompanhar o que a comunidade tem de melhor.</p></article>
           <article class="cw-card"><span class="tag">Nesta versão</span><h3>Log local e ADIF</h3><p>Registre os QSOs no computador e exporte em ADIF para QRZ, LoTW, Club Log e outros loggers.</p></article>
           <article class="cw-card"><span class="tag">Nesta versão</span><h3>Gerador de CW de teste</h3><p>Gere um arquivo WAV com CW, ruído e deriva para testar o decoder sem rádio, e ouça o sidetone local.</p></article>
+          <article class="cw-card"><span class="tag">Nesta versão</span><h3>Atualização automática</h3><p>O app consulta o site www.pt2vhf.com, avisa quando há versão nova e só instala o arquivo depois de conferir o SHA-256.</p></article>
           <article class="cw-card"><span class="tag soon">Em breve</span><h3>CAT, SDR e IA</h3><p>Controle do rádio por CAT, receptores SDR, transmissão com a cadência do correspondente, decodificação com IA no meio do QRM e QSO assistido.</p></article>
         </div>
       </div>
@@ -125,16 +126,18 @@
       <div class="container cw-download">
         <div>
           <h2 id="download-title">Download para Windows (teste)</h2>
-          <p><strong>Versão 0.1.0-beta.1</strong> · Windows 10 e 11, 64 bits · cerca de 120 MB</p>
+          <p><strong>Versão <span data-ota="version">0.1.0-beta.1</span></strong> · Windows 10 e 11, 64 bits · <span data-ota="size">116 MB</span></p>
+          <p class="cw-note" data-ota="notes" hidden></p>
           <p>
-            <a class="btn btn-primary btn-lg" href="/download.php?product=cw&amp;file=PT2VHF-CW-Setup-0.1.0-beta.1.exe">Baixar instalador (.exe)</a>
+            <a class="btn btn-primary btn-lg" data-ota="link" href="/download.php?product=cw&amp;file=PT2VHF-CW-Setup-0.1.0-beta.1.exe">Baixar instalador (.exe)</a>
           </p>
-          <p class="mono cw-hash">SHA-256: 09f15917b2c7205f34f8a38580ae5dac4c946b30039fd5503cbb857cdbbc5f18</p>
+          <p class="mono cw-hash">SHA-256: <span data-ota="sha256">394dd528490db6d0a0b4258e067dc0be58679f523128590a5f9e2dcf28ac0999</span></p>
           <h3>Como instalar</h3>
           <ol class="cw-steps">
-            <li>Baixe e abra o instalador <code>PT2VHF-CW-Setup-0.1.0-beta.1.exe</code>.</li>
+            <li>Baixe e abra o instalador <code data-ota="name">PT2VHF-CW-Setup-0.1.0-beta.1.exe</code>.</li>
             <li>O instalador ainda não tem assinatura digital. Se o Windows mostrar "O Windows protegeu o computador", clique em <strong>Mais informações</strong> e depois em <strong>Executar assim mesmo</strong>.</li>
             <li>Escolha a pasta e conclua. O atalho "PT2VHF CW" aparece na área de trabalho e no menu Iniciar.</li>
+            <li>Depois de instalado, o app avisa sozinho quando sai uma versão nova e se atualiza pelo site, sem reinstalar. Também dá para verificar em <strong>Ajuda › Verificar atualizações</strong>.</li>
             <li>Ligue a saída de áudio do rádio (ou a interface USB) na entrada da placa de som, clique em <strong>Iniciar áudio</strong> e permita o uso do microfone.</li>
           </ol>
         </div>
@@ -170,6 +173,19 @@
   </footer>
   <script src="/assets/js/main.js?v=20261124-speed2"></script>
   <script>
+  // Versão, arquivo e SHA-256 lidos do mesmo manifesto da OTA (update.php). Se falhar, ficam os valores fixos acima.
+  (function () {
+    fetch('/update.php?product=cw&platform=windows&kind=exe', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw Error('sem manifesto'); return r.json(); }).then(function (m) {
+      var f = (m.files || []).find(function (x) { return x.platform === 'windows' && x.kind === 'exe'; });
+      if (m.schema !== 1 || m.product !== 'cw' || m.status !== 'available' || !f || !/^PT2VHF-CW-Setup-[0-9A-Za-z.-]+\.exe$/.test(f.name) || !/^[0-9a-f]{64}$/.test(f.sha256)) return;
+      var set = function (k, v) { document.querySelectorAll('[data-ota="' + k + '"]').forEach(function (el) { el.textContent = v; }); };
+      set('version', m.version); set('name', f.name); set('sha256', f.sha256);
+      if (f.size) set('size', Math.round(f.size / 1048576) + ' MB');
+      document.querySelectorAll('[data-ota="link"]').forEach(function (a) { a.href = '/download.php?product=cw&file=' + encodeURIComponent(f.name); });
+      if (m.notes) { var n = document.querySelector('[data-ota="notes"]'); n.textContent = m.notes; n.hidden = false; }
+    }).catch(function () { /* manifesto ainda não publicado */ });
+  })();
+
   // Estatísticas de uso do PT2VHF CW (cw_stats.php). Enquanto o endpoint não existir, mantém os traços.
   (function () {
     fetch('/cw_stats.php', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw Error('sem dados'); return r.json(); }).then(function (d) {
