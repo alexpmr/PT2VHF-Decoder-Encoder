@@ -38,20 +38,22 @@ jobs:
           Get-ChildItem release -Filter 'PT2VHF-CW-Setup-*.exe' | ForEach-Object {
             "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
           } | Tee-Object -FilePath release/SHA256SUMS.txt
-      - name: Manifesto OTA (update.php, schema 1)
+      - name: Entrada do updates.json do site (produto cw)
         shell: pwsh
         run: |
           $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $f = Get-Item "release/PT2VHF-CW-Setup-$v.exe"
           [ordered]@{
-            schema = 1; source = 'https://www.pt2vhf.com'; product = 'cw'; status = 'available'
-            version = $v; date = (Get-Date -Format 'yyyy-MM-dd')
-            notes = 'Versão de teste. Apenas recepção.'; page = 'https://www.pt2vhf.com/cw'
+            name = 'PT2VHF CW Decoder'; version = $v; date = (Get-Date -Format 'yyyy-MM-dd')
+            page = 'https://www.pt2vhf.com/cw'; notes = 'Versão de teste. Apenas recepção.'
             files = @([ordered]@{
-              category = 'windows-installer'; kind = 'exe'; platform = 'windows'; name = $f.Name
-              url = "https://www.pt2vhf.com/download.php?product=cw&file=$($f.Name)"
+              category = 'windows-installer'; counterKey = 'win-setup-x64'; kind = 'installer'
+              architecture = 'x64'; platform = 'windows-x64'; label = 'Windows — Instalador'; name = $f.Name
+              url = "https://www.pt2vhf.com/downloads/cw-decoder/$($f.Name)"
               size = $f.Length; sha256 = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+              detail = 'Windows 10/11 64 bits'
             })
+            updateEndpoint = 'https://www.pt2vhf.com/update.php?product=cw'
           } | ConvertTo-Json -Depth 5 | Tee-Object -FilePath release/cw-update.json
       - uses: actions/upload-artifact@v4
         with:

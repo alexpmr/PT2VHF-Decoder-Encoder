@@ -12,8 +12,11 @@ const { MANIFEST_URL, pickUpdate, downloadVerified } = require('./ota.cjs');
 
 let busy = false;
 
+/** O download.php conta como OTA os pedidos com agente "PT2VHF...". */
+const agent = () => `PT2VHF-CW-Decoder/${app.getVersion()}`;
+
 async function fetchManifest() {
-  const res = await net.fetch(MANIFEST_URL, { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+  const res = await net.fetch(MANIFEST_URL, { cache: 'no-store', headers: { 'User-Agent': agent() }, signal: AbortSignal.timeout(15000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }
@@ -44,7 +47,7 @@ async function checkForUpdates(win, manual = false) {
     notify = true;
     win.setProgressBar(2); // indeterminado
     const dir = path.join(app.getPath('temp'), 'pt2vhf-cw-update');
-    const file = await downloadVerified((u) => net.fetch(u, { cache: 'no-store' }), update.file, dir);
+    const file = await downloadVerified((u) => net.fetch(u, { cache: 'no-store', headers: { 'User-Agent': agent() } }), update.file, dir);
     win.setProgressBar(-1);
     spawn(file, [], { detached: true, stdio: 'ignore' }).unref();
     app.quit();

@@ -23,10 +23,10 @@ function manifest(over: Record<string, unknown> = {}, fileOver: Record<string, u
     files: [
       {
         category: 'windows-installer',
-        kind: 'exe',
-        platform: 'windows',
+        kind: 'installer',
+        platform: 'windows-x64',
         name: 'PT2VHF-CW-Setup-0.1.0-beta.2.exe',
-        url: 'https://www.pt2vhf.com/download.php?product=cw&file=PT2VHF-CW-Setup-0.1.0-beta.2.exe',
+        url: 'https://www.pt2vhf.com/downloads/cw-decoder/PT2VHF-CW-Setup-0.1.0-beta.2.exe',
         size: 121539548,
         sha256: SHA,
         ...fileOver,
@@ -49,7 +49,7 @@ describe('ota: compareVersions', () => {
 
 describe('ota: pickUpdate', () => {
   it('usa o manifesto do site para Windows', () => {
-    expect(MANIFEST_URL).toBe('https://www.pt2vhf.com/update.php?product=cw&platform=windows&kind=exe');
+    expect(MANIFEST_URL).toBe('https://www.pt2vhf.com/update.php?product=cw&platform=windows-x64&kind=installer');
   });
 
   it('aceita manifesto válido com versão mais nova', () => {
@@ -82,15 +82,19 @@ describe('ota: pickUpdate', () => {
 
   it('rejeita arquivo com URL, nome, tamanho ou SHA-256 inválidos', () => {
     for (const bad of [
-      { url: 'http://www.pt2vhf.com/download.php?product=cw&file=PT2VHF-CW-Setup-0.1.0-beta.2.exe' },
-      { url: 'https://evil.example/download.php?product=cw&file=PT2VHF-CW-Setup-0.1.0-beta.2.exe' },
-      { url: 'https://www.pt2vhf.com/download.php?product=speed&file=PT2VHF-CW-Setup-0.1.0-beta.2.exe' },
-      { url: 'https://www.pt2vhf.com/download.php?product=cw&file=outro.exe' },
+      { url: 'http://www.pt2vhf.com/downloads/cw-decoder/PT2VHF-CW-Setup-0.1.0-beta.2.exe' },
+      { url: 'https://evil.example/downloads/cw-decoder/PT2VHF-CW-Setup-0.1.0-beta.2.exe' },
+      { url: 'https://www.pt2vhf.com/downloads/qsl-analyzer/PT2VHF-CW-Setup-0.1.0-beta.2.exe' },
+      { url: 'https://www.pt2vhf.com/downloads/cw-decoder/PT2VHF-CW-Setup-0.1.0-beta.2.exe?x=1' },
+      { url: 'https://www.pt2vhf.com/downloads/cw-decoder/outro.exe' },
+      { url: 'https://www.pt2vhf.com/download.php?product=cw&file=PT2VHF-CW-Setup-0.1.0-beta.2.exe' },
       { name: '..\\..\\evil.exe' },
       { name: 'PT2VHF-CW-Setup-0.1.0-beta.2.msi' },
       { size: 0 },
       { size: 600 * 1024 * 1024 },
       { sha256: 'xyz' },
+      { platform: 'windows' },
+      { kind: 'exe' },
       { platform: 'android' },
       { kind: 'apk' },
     ]) {
@@ -107,7 +111,7 @@ describe('ota: downloadVerified', () => {
   const body = new Uint8Array(4096).map((_, i) => i % 251);
   const sha = crypto.createHash('sha256').update(body).digest('hex');
   const name = 'PT2VHF-CW-Setup-0.1.0-beta.2.exe';
-  const file = { name, url: `https://www.pt2vhf.com/download.php?product=cw&file=${name}`, size: body.length, sha256: sha };
+  const file = { name, url: `https://www.pt2vhf.com/downloads/cw-decoder/${name}`, size: body.length, sha256: sha };
   const serve = (data: Uint8Array, status = 200) => async () => new Response(Buffer.from(data), { status });
   const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'cw-ota-'));
 

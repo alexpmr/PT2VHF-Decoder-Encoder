@@ -88,7 +88,7 @@
         <p class="eyebrow mono">WINDOWS · CW · WATERFALL · ADIF</p>
         <h1>PT2VHF Morse Decode &amp; Sender</h1>
         <p class="lead">Decodificador de CW pela placa de som, com waterfall, sintonia automática (AFC), redução de ruído e log local com exportação ADIF. Em desenvolvimento: controle do rádio por CAT, SDR, transmissão e QSO assistido por IA.</p>
-        <p class="mono" role="status" style="margin: 0.75rem 0 1rem; color: #f9ce79;">Versão de TESTE (<span data-ota="version">0.1.0-beta.1</span>). Apenas recepção: este app ainda não transmite.</p>
+        <p class="mono" role="status" style="margin: 0.75rem 0 1rem; color: #f9ce79;">Versão de TESTE (<span data-ota="version">0.1.0-beta.4</span>). Apenas recepção: este app ainda não transmite.</p>
         <div class="hero-actions">
           <a class="btn btn-primary btn-lg" href="#download">Baixar para Windows</a>
           <a class="btn btn-ghost btn-lg" href="#recursos">Conhecer os recursos</a>
@@ -126,15 +126,15 @@
       <div class="container cw-download">
         <div>
           <h2 id="download-title">Download para Windows (teste)</h2>
-          <p><strong>Versão <span data-ota="version">0.1.0-beta.1</span></strong> · Windows 10 e 11, 64 bits · <span data-ota="size">116 MB</span></p>
+          <p><strong>Versão <span data-ota="version">0.1.0-beta.4</span></strong> · Windows 10 e 11, 64 bits · <span data-ota="size">116 MB</span></p>
           <p class="cw-note" data-ota="notes" hidden></p>
           <p>
-            <a class="btn btn-primary btn-lg" data-ota="link" href="/download.php?product=cw&amp;file=PT2VHF-CW-Setup-0.1.0-beta.1.exe">Baixar instalador (.exe)</a>
+            <a class="btn btn-primary btn-lg" data-ota="link" href="/downloads/cw-decoder/PT2VHF-CW-Setup-0.1.0-beta.4.exe">Baixar instalador (.exe)</a>
           </p>
           <p class="mono cw-hash">SHA-256: <span data-ota="sha256">394dd528490db6d0a0b4258e067dc0be58679f523128590a5f9e2dcf28ac0999</span></p>
           <h3>Como instalar</h3>
           <ol class="cw-steps">
-            <li>Baixe e abra o instalador <code data-ota="name">PT2VHF-CW-Setup-0.1.0-beta.1.exe</code>.</li>
+            <li>Baixe e abra o instalador <code data-ota="name">PT2VHF-CW-Setup-0.1.0-beta.4.exe</code>.</li>
             <li>O instalador ainda não tem assinatura digital. Se o Windows mostrar "O Windows protegeu o computador", clique em <strong>Mais informações</strong> e depois em <strong>Executar assim mesmo</strong>.</li>
             <li>Escolha a pasta e conclua. O atalho "PT2VHF CW" aparece na área de trabalho e no menu Iniciar.</li>
             <li>Depois de instalado, o app avisa sozinho quando sai uma versão nova e se atualiza pelo site, sem reinstalar. Também dá para verificar em <strong>Ajuda › Verificar atualizações</strong>.</li>
@@ -153,15 +153,14 @@
 
     <section class="section" id="instalacoes" aria-labelledby="stats-title">
       <div class="container">
-        <h2 id="stats-title">Usuários e países</h2>
-        <p class="sub" id="stats-state">As estatísticas de uso chegarão com a atualização automática do app. Os dados só serão enviados mediante participação voluntária.</p>
+        <h2 id="stats-title">Usuários e downloads</h2>
+        <p class="sub" id="stats-state">Contagem anônima feita pelo próprio site: cada app instalado consulta o update.php ao abrir, e cada download é contado uma vez.</p>
         <div class="cw-stats">
-          <div class="cw-card"><div class="stat-number" id="total">—</div><div class="sub">instalações identificadas</div></div>
-          <div class="cw-card"><div class="stat-number" id="active30">—</div><div class="sub">ativas em 30 dias</div></div>
-          <div class="cw-card"><div class="stat-number" id="countries">—</div><div class="sub">países identificados</div></div>
+          <div class="cw-card"><div class="stat-number" id="today">—</div><div class="sub">apps ativos hoje</div></div>
+          <div class="cw-card"><div class="stat-number" id="average7">—</div><div class="sub">média diária (7 dias)</div></div>
+          <div class="cw-card"><div class="stat-number" id="downloads">—</div><div class="sub">downloads do instalador</div></div>
         </div>
-        <table class="cw-table" aria-label="Instalações por país"><thead><tr><th>País</th><th>Instalações</th></tr></thead><tbody id="country-rows"><tr><td colspan="2">Estatísticas ainda não disponíveis</td></tr></tbody></table>
-        <p class="cw-note">Contagem anônima e agregada. Nenhum indicativo, log, áudio ou localização é enviado.</p>
+        <p class="cw-note">Sem cookies, sem IP guardado e sem indicativo, log, áudio ou localização.</p>
       </div>
     </section>
   </main>
@@ -176,28 +175,29 @@
   <script>
   // Versão, arquivo e SHA-256 lidos do mesmo manifesto da OTA (update.php). Se falhar, ficam os valores fixos acima.
   (function () {
-    fetch('/update.php?product=cw&platform=windows&kind=exe', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw Error('sem manifesto'); return r.json(); }).then(function (m) {
-      var f = (m.files || []).find(function (x) { return x.platform === 'windows' && x.kind === 'exe'; });
+    fetch('/update.php?product=cw&platform=windows-x64&kind=installer', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw Error('sem manifesto'); return r.json(); }).then(function (m) {
+      var f = (m.files || []).find(function (x) { return x.platform === 'windows-x64' && x.kind === 'installer'; });
       if (m.schema !== 1 || m.product !== 'cw' || m.status !== 'available' || !f || !/^PT2VHF-CW-Setup-[0-9A-Za-z.-]+\.exe$/.test(f.name) || !/^[0-9a-f]{64}$/.test(f.sha256)) return;
       var set = function (k, v) { document.querySelectorAll('[data-ota="' + k + '"]').forEach(function (el) { el.textContent = v; }); };
       set('version', m.version); set('name', f.name); set('sha256', f.sha256);
       if (f.size) set('size', Math.round(f.size / 1048576) + ' MB');
-      document.querySelectorAll('[data-ota="link"]').forEach(function (a) { a.href = '/download.php?product=cw&file=' + encodeURIComponent(f.name); });
+      document.querySelectorAll('[data-ota="link"]').forEach(function (a) { a.href = '/downloads/cw-decoder/' + encodeURIComponent(f.name); });
       if (m.notes) { var n = document.querySelector('[data-ota="notes"]'); n.textContent = m.notes; n.hidden = false; }
     }).catch(function () { /* manifesto ainda não publicado */ });
   })();
 
-  // Estatísticas de uso do PT2VHF CW (cw_stats.php). Enquanto o endpoint não existir, mantém os traços.
+  // Contadores do site: instalações ativas (installs.php) e downloads (download.php?mode=stats).
   (function () {
-    fetch('/cw_stats.php', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw Error('sem dados'); return r.json(); }).then(function (d) {
-      document.getElementById('total').textContent = d.totalUnique ?? 0;
-      document.getElementById('active30').textContent = d.active30 ?? 0;
-      document.getElementById('countries').textContent = d.countryCount ?? 0;
-      document.getElementById('stats-state').textContent = 'Instalações com telemetria de atualização voluntária.';
-      var rows = document.getElementById('country-rows'); rows.textContent = '';
-      if (!(d.countries || []).length) { var tr = document.createElement('tr'); var td = document.createElement('td'); td.colSpan = 2; td.textContent = 'Ainda sem registros por país'; tr.appendChild(td); rows.appendChild(tr); return; }
-      (d.countries || []).forEach(function (c) { var tr = document.createElement('tr'); var a = document.createElement('td'); a.textContent = c.name; var b = document.createElement('td'); b.textContent = c.count; tr.append(a, b); rows.appendChild(tr); });
-    }).catch(function () { /* endpoint ainda não publicado: mantém o texto padrão */ });
+    var get = function (u) { return fetch(u, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw Error(u); return r.json(); }); };
+    get('/installs.php?product=cw').then(function (d) {
+      if (d.schema !== 1) return;
+      document.getElementById('today').textContent = d.today;
+      document.getElementById('average7').textContent = d.average7;
+    }).catch(function () {});
+    get('/download.php?mode=stats').then(function (d) {
+      var c = (d.counts || {}).cw || {};
+      document.getElementById('downloads').textContent = c['win-setup-x64'] || 0;
+    }).catch(function () {});
   })();
   </script>
   <script src="/assets/js/visit.js?v=20261123-stats" defer></script>

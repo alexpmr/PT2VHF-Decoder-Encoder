@@ -1,6 +1,6 @@
 {
   "name": "pt2vhf-morse-decode-sender",
-  "version": "0.1.0-beta.3",
+  "version": "0.1.0-beta.4",
   "private": true,
   "description": "PT2VHF Morse Decode & Sender — decodificador CW web (PWA) com waterfall, AFC e log ADIF",
   "license": "MIT",

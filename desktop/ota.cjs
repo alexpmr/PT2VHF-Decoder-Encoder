@@ -5,7 +5,10 @@
 'use strict';
 
 const SITE = 'https://www.pt2vhf.com';
-const MANIFEST_URL = `${SITE}/update.php?product=cw&platform=windows&kind=exe`;
+// Mesmos parâmetros do update.php oficial (windows-x64 / installer).
+const MANIFEST_URL = `${SITE}/update.php?product=cw&platform=windows-x64&kind=installer`;
+/** Pasta do produto no site; a URL é reescrita para o download.php, que conta o download. */
+const FOLDER = '/downloads/cw-decoder/';
 const MAX_SIZE = 500 * 1024 * 1024;
 const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)(?:-(beta|rc)\.(\d+))?$/;
 const NAME_RE = /^PT2VHF-CW-Setup-[0-9A-Za-z.-]+\.exe$/;
@@ -27,7 +30,7 @@ function compareVersions(a, b) {
 }
 
 function validFile(f) {
-  if (!f || f.platform !== 'windows' || f.kind !== 'exe') return false;
+  if (!f || f.platform !== 'windows-x64' || f.kind !== 'installer') return false;
   if (typeof f.name !== 'string' || !NAME_RE.test(f.name)) return false;
   if (!Number.isInteger(f.size) || f.size <= 0 || f.size > MAX_SIZE) return false;
   if (typeof f.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(f.sha256)) return false;
@@ -37,12 +40,7 @@ function validFile(f) {
   } catch {
     return false;
   }
-  return (
-    u.origin === SITE &&
-    u.pathname === '/download.php' &&
-    u.searchParams.get('product') === 'cw' &&
-    u.searchParams.get('file') === f.name
-  );
+  return u.origin === SITE && u.pathname === FOLDER + f.name && !u.search && !u.hash && !u.username;
 }
 
 /** Retorna { version, notes, page, file } se o manifesto for válido e mais novo que `current`; senão null. */
@@ -67,7 +65,7 @@ async function downloadVerified(fetchFn, file, dir) {
   const fs = require('node:fs');
   const path = require('node:path');
   const crypto = require('node:crypto');
-  if (!validFile({ ...file, platform: 'windows', kind: 'exe' })) throw new Error('arquivo de atualização inválido');
+  if (!validFile({ ...file, platform: 'windows-x64', kind: 'installer' })) throw new Error('arquivo de atualização inválido');
   fs.mkdirSync(dir, { recursive: true });
   const dest = path.join(dir, file.name);
   const res = await fetchFn(file.url);

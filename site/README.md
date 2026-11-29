@@ -1,29 +1,23 @@
 # Página www.pt2vhf.com/cw
 
-Arquivos da página do projeto no site PT2VHF (Hostinger). **Não são publicados automaticamente.**
+Arquivos da página do projeto no site PT2VHF. A publicação é feita no repositório `alexpmr/PT2VHF-Site`: o push na `main` de lá publica na Hostinger.
 
-| Arquivo no repositório | Destino no site |
+| Arquivo neste repositório | Destino no repositório do site |
 |---|---|
-| `site/cw/index.html` | `/cw/index.html` (ou a rota usada pelas outras páginas, como `/speed`) |
-| `site/assets/img/cw/*.png` | `/assets/img/cw/` |
-| instalador do workflow "Instalador Windows (teste)" | arquivo servido por `/download.php?product=cw&file=PT2VHF-CW-Setup-<versão>.exe` |
-
-## Ao publicar uma nova versão
-1. Baixar o artefato `PT2VHF-CW-Setup-windows-x64` do workflow e conferir o `SHA256SUMS.txt`.
-2. Atualizar a versão, o tamanho e o **SHA-256** na seção `#download` da página com os valores do arquivo publicado.
-3. Registrar `product=cw` em `download.php` (e, quando houver OTA, em `update.php`, conforme a issue #1).
-4. Adicionar "CW Decoder" (`/cw`) ao menu "Projetos" das demais páginas.
+| `site/cw/index.html` | `cw.html` (rota `/cw` no `.htaccess`) |
+| `site/assets/img/cw/*.png` | `assets/img/cw/` |
+| instalador do workflow "Instalador Windows (teste)" | `downloads/cw-decoder/`, dividido em partes < 100 MiB (`<nome>.partNN` + `<nome>.parts.json`), remontadas pelo `download.php` |
+| `cw-update.json` do mesmo workflow | produto `cw` do `updates.json` |
 
 ## OTA (atualização automática do app desktop)
-O app instalado consulta `https://www.pt2vhf.com/update.php?product=cw&platform=windows&kind=exe` 8 s depois de abrir, e também em **Ajuda › Verificar atualizações**. Ele só oferece a atualização se o manifesto tiver:
+O app consulta `https://www.pt2vhf.com/update.php?product=cw&platform=windows-x64&kind=installer` 8 s depois de abrir e em **Ajuda › Verificar atualizações**. Só oferece a atualização se o manifesto tiver:
 - `schema` 1, `source` `https://www.pt2vhf.com`, `product` `cw` e `status` `available`;
 - uma versão semver mais nova que a instalada;
-- um arquivo `windows`/`exe` chamado `PT2VHF-CW-Setup-*.exe`, baixado por `https://www.pt2vhf.com/download.php?product=cw&file=<mesmo nome>`, com `size` e `sha256` válidos.
+- um arquivo `windows-x64`/`installer` chamado `PT2VHF-CW-Setup-*.exe` em `https://www.pt2vhf.com/downloads/cw-decoder/<mesmo nome>`, com `size` e `sha256` válidos.
 
-O download é recusado se o tamanho ou o SHA-256 não conferirem. A página `/cw` lê a versão, o arquivo e o SHA-256 desse mesmo manifesto.
+O download é recusado se o tamanho ou o SHA-256 não conferirem. A URL é reescrita para o `download.php`, que conta o download uma vez (agente `PT2VHF-CW-Decoder/<versão>` conta como OTA). A página `/cw` lê a versão, o arquivo e o SHA-256 do mesmo manifesto.
 
-O workflow gera `cw-update.json` junto com o instalador. **No servidor:** fazer `update.php` responder com esse JSON para `product=cw&platform=windows&kind=exe`, no mesmo formato do Speed Alert. Hoje o servidor responde 400 para `product=cw`, então o app não encontra atualização e segue funcionando normalmente.
-
-## Pendências (issue #1)
-- `cw_stats.php` para o contador de usuários. Até existir, a página mostra "—".
-- `cw_activity.php` e consentimento no app (LGPD).
+## Contadores
+- Apps ativos: `installs.php?product=cw` (visitantes únicos por dia no `update.php`, sem guardar IP).
+- Downloads: `download.php?mode=stats`, chave `cw` / `win-setup-x64`.
+- Pendente (issue #1): estatística por país com consentimento (`cw_activity.php`).
