@@ -81,6 +81,10 @@ const NB_RATE_BLOCKS = 200;
 const NB_MAX_BURSTS = 20;
 /** Piso de ruído medido antes de liberar a decodificação (s). */
 const WARMUP_SEC = 0.5;
+/** Subida do nível de marca por bloco com o sinal já presente (antes 0,5: seguia os picos). */
+const MARK_ATTACK = 0.2;
+/** Acompanhamento do nível de marca por bloco de tecla abaixada (antes 0,02: lento para o QSB). */
+const MARK_TRACK = 0.05;
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 
@@ -494,10 +498,12 @@ export class CwDecoder {
       this.markLevel = this.noiseLevel;
       return;
     }
-    // Nível de marca: ataque rápido, acompanha a média durante marcas e decai
-    // devagar (~2 s) durante espaços.
-    if (env > this.markLevel) this.markLevel += 0.5 * (env - this.markLevel);
-    else if (this.keyState) this.markLevel += 0.02 * (env - this.markLevel);
+    // Nível de marca: ataque rápido na aquisição; com o sinal já presente sobe mais
+    // devagar, para ficar na média e não nos picos do flutter (senão o limiar encosta
+    // nos vales e parte os elementos). Durante as marcas acompanha a média em ~100 ms
+    // de tecla abaixada (segue a queda do QSB) e decai devagar (~2 s) nos espaços.
+    if (env > this.markLevel) this.markLevel += (this.signalPresent ? MARK_ATTACK : 0.5) * (env - this.markLevel);
+    else if (this.keyState) this.markLevel += MARK_TRACK * (env - this.markLevel);
     else this.markLevel -= (this.markLevel - this.noiseLevel) * (this.blockSec / 2);
   }
 

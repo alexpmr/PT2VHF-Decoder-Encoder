@@ -215,11 +215,13 @@ export const SCENARIOS: Scenario[] = [
   },
 
   // Propagação
-  ...([[10, 3], [20, 3], [20, 8]] as const).map(([depth, period]) => ({
+  // Com 15 dB no pico, o fundo de um QSB de 20 dB fica em -5 dB (abaixo do limite do decoder em
+  // sinal constante): parte do texto se perde de qualquer jeito. Com 25 dB no pico o fundo fica em 5 dB.
+  ...([[10, 3, 15], [20, 3, 15], [20, 8, 15], [20, 3, 25], [20, 8, 25]] as const).map(([depth, period, peak]) => ({
     group: 'Propagação',
-    name: `QSB ${depth} dB a cada ${period} s, 20 WPM, 15 dB no pico`,
+    name: `QSB ${depth} dB a cada ${period} s, 20 WPM, ${peak} dB no pico`,
     ref: QSO,
-    make: basic(20, 15, { ampAt: (t: number) => 10 ** (-(depth / 20) * (0.5 - 0.5 * Math.cos((2 * Math.PI * t) / period))) }),
+    make: basic(20, peak, { ampAt: (t: number) => 10 ** (-(depth / 20) * (0.5 - 0.5 * Math.cos((2 * Math.PI * t) / period))) }),
   })),
   {
     group: 'Propagação',
