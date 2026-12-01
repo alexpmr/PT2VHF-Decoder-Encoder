@@ -72,6 +72,13 @@ const NB_MAX_BURST = 3;
 const NB_RATIO = 10;
 /** ...e também comparável à energia no canal: o vazamento das bordas do próprio sinal fica ~20 dB abaixo. */
 const NB_VS_CHANNEL = 0.3;
+/** Janela da taxa de rajadas, em blocos (1 s). */
+const NB_RATE_BLOCKS = 200;
+/**
+ * Mais rajadas que isso por segundo não é QRN (estalos vêm a cada ~100 ms ou mais),
+ * é zumbido periódico (60–120 pulsos/s): o blanker fica desligado.
+ */
+const NB_MAX_BURSTS = 20;
 /** Piso de ruído medido antes de liberar a decodificação (s). */
 const WARMUP_SEC = 0.5;
 
@@ -144,6 +151,8 @@ export class CwDecoder {
   private readonly nbHigh: boolean[] = new Array<boolean>(8).fill(false);
   private nbCount = 0;
   private nbRingUntil = -1;
+  /** blocos em que começaram as rajadas recentes (último segundo) */
+  private readonly nbBursts: number[] = [];
   private readonly nbRing: Float64Array;
   private nbPos = 0;
   private nbFilled = 0;
@@ -383,7 +392,11 @@ export class CwDecoder {
   /** Decide se o bloco `d` é estalo (conhecendo rajadas até `known`) e passa ao detector. */
   private emitBlock(d: number, known: number): void {
     const high = (j: number) => j >= 0 && j <= known && j > d - 8 && (this.nbHigh[j & 7] as boolean);
-    let blank = d <= this.nbRingUntil;
+    // Rajadas frequentes demais não são estalos (zumbido/buzz da rede em pulsos a cada 8–17 ms):
+    // apagá-las seguraria o último I/Q quase o tempo todo e "encheria" os espaços com a marca.
+    while (this.nbBursts.length > 0 && (this.nbBursts[0] as number) < d - NB_RATE_BLOCKS) this.nbBursts.shift();
+    const busy = this.nbBursts.length > NB_MAX_BURSTS;
+    let blank = !busy && d <= this.nbRingUntil;
     if (high(d)) {
       let s = d;
       while (high(s - 1) && d - s < NB_MAX_BURST) s--;
@@ -394,8 +407,11 @@ export class CwDecoder {
       for (let j = s; j <= e; j++) peak = Math.max(peak, this.nbOut[j & 7] as number);
       const around = Math.max(this.nbFloor, s > 0 ? (this.nbOut[(s - 1) & 7] as number) : 0, this.nbOut[(e + 1) & 7] as number);
       if (e - s + 1 <= NB_MAX_BURST && e < known && peak > NB_RATIO * around) {
-        blank = true;
-        this.nbRingUntil = Math.max(this.nbRingUntil, e + 4); // o filtro de canal ainda "toca" ~20 ms
+        if (d === s) this.nbBursts.push(d); // conta cada rajada uma vez
+        if (!busy) {
+          blank = true;
+          this.nbRingUntil = Math.max(this.nbRingUntil, e + 4); // o filtro de canal ainda "toca" ~20 ms
+        }
       }
     }
     let zi = this.nbI[d & 7] as number;

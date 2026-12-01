@@ -71,7 +71,9 @@ export class CwPipeline {
     const frameSec = this.spectrum.hopSize / this.fs;
     for (const db of this.spectrum.push(input)) {
       // Sintonia automática antes de transferir o quadro (o buffer é enviado ao waterfall).
-      const hz = this.autoTune.push(db, this.spectrum.binHz, frameSec, this.decoder.toneHz);
+      // Compara com a sintonia do operador (a mostrada na tela), não com a correção do AFC:
+      // se o AFC já puxou o decoder para o sinal, a sintonia acompanha.
+      const hz = this.autoTune.push(db, this.spectrum.binHz, frameSec, this.decoder.tunedHz);
       if (hz !== null) this.decoder.setTone(hz);
       events.push({ type: 'spectrum', db, binHz: this.spectrum.binHz });
     }
