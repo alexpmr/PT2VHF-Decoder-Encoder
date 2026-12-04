@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bandForFrequency, exportAdif, parseAdif, toAscii } from '../src/log/adif';
+import { bandForFrequency, exportAdif, parseAdif, parseAdifFile, toAscii } from '../src/log/adif';
 import type { Qso } from '../src/log/qso';
 
 const qso: Qso = {
@@ -59,5 +59,37 @@ describe('ADIF', () => {
     expect(bandForFrequency(50_090_000)).toBe('6m');
     expect(bandForFrequency(144_050_000)).toBe('2m');
     expect(bandForFrequency(5_000_000)).toBeUndefined();
+  });
+
+
+  it('importa só QSOs de CW e conta os de outros modos', () => {
+    const adi =
+      '<EOH>\n<CALL:5>PY2XX <QSO_DATE:8>20261101 <TIME_ON:4>1200 <MODE:3>SSB <FREQ:6>14.200 <EOR>\n' +
+      '<CALL:5>PY2YY <QSO_DATE:8>20261101 <TIME_ON:4>1201 <MODE:3>FT8 <EOR>\n' +
+      '<CALL:5>PY2ZZ <QSO_DATE:8>20261101 <TIME_ON:4>1202 <MODE:2>cw <EOR>\n' +
+      '<CALL:5>PY2WW <QSO_DATE:8>20261101 <TIME_ON:4>1203 <EOR>\n';
+    const r = parseAdifFile(adi);
+    expect(r.qsos.map((q) => q.call)).toEqual(['PY2ZZ', 'PY2WW']);
+    expect(r.skippedNonCw).toBe(2);
+    expect(parseAdif(adi)).toHaveLength(2);
+  });
+
+  const enc = (s: string) => new TextEncoder().encode(s);
+  it('lê acentos com tamanho em bytes UTF-8 (padrão de vários loggers)', () => {
+    const adi = enc('<EOH>\n<CALL:5>PY2XX <NAME:5>João<QTH:8>Brasilia <QSO_DATE:8>20261101 <TIME_ON:4>1200 <MODE:2>CW <EOR>\n');
+    const [q] = parseAdifFile(adi).qsos;
+    expect(q).toMatchObject({ call: 'PY2XX', name: 'João', qth: 'Brasilia' });
+  });
+
+  it('lê acentos com tamanho em caracteres', () => {
+    const adi = enc('<EOH>\n<CALL:5>PY2XX <NAME:4>João <QTH:9>São Paulo<QSO_DATE:8>20261101 <TIME_ON:4>1200 <EOR>\n');
+    const [q] = parseAdifFile(adi).qsos;
+    expect(q).toMatchObject({ name: 'João', qth: 'São Paulo' });
+    expect(parseAdif('<EOH><CALL:5>PY2XX <NAME:4>João <QSO_DATE:8>20261101 <EOR>')[0]?.name).toBe('João');
+  });
+
+  it('lê arquivo em Windows-1252 (Latin-1)', () => {
+    const bytes = Uint8Array.from([...enc('<EOH><CALL:5>PY2XX <NAME:4>Jo'), 0xe3, ...enc('o <QSO_DATE:8>20261101 <EOR>')]);
+    expect(parseAdifFile(bytes).qsos[0]?.name).toBe('João');
   });
 });

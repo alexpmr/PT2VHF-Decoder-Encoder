@@ -12,3 +12,6 @@ coverage/
 !.env.example
 *.pem
 *.key
+dist-desktop/
+release/
+bench/out/

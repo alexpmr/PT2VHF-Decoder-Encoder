@@ -6,10 +6,14 @@ import { VitePWA } from 'vite-plugin-pwa';
 // O workflow de deploy define BASE_PATH; localmente usamos a raiz.
 const base = process.env.BASE_PATH ?? '/';
 
-export default defineConfig({
-  base,
+// `vite build --mode desktop`: build para o app Electron (Windows), em
+// dist-desktop/, sem service worker (o app desktop é atualizado pelo instalador).
+export default defineConfig(({ mode }) => ({
+  base: mode === 'desktop' ? '/' : base,
+  build: mode === 'desktop' ? { outDir: 'dist-desktop' } : {},
   plugins: [
     VitePWA({
+      disable: mode === 'desktop',
       registerType: 'prompt',
       includeAssets: ['icon.svg'],
       manifest: {
@@ -31,5 +35,7 @@ export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
     environment: 'node',
+    // Simulações de sinal (vários segundos de áudio por teste) são lentas nos runners do CI.
+    testTimeout: 60000,
   },
-});
+}));

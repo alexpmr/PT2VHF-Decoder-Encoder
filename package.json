@@ -1,6 +1,6 @@
 {
   "name": "pt2vhf-morse-decode-sender",
-  "version": "0.1.0",
+  "version": "0.1.0-beta.6",
   "private": true,
   "description": "PT2VHF Morse Decode & Sender — decodificador CW web (PWA) com waterfall, AFC e log ADIF",
   "license": "MIT",
@@ -15,11 +15,17 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "bench": "vitest run --config vitest.bench.config.ts",
+    "build:desktop": "vite build --mode desktop",
+    "desktop": "npm run build:desktop && electron .",
+    "dist:win": "npm run build:desktop && electron-builder --win --publish never"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "@types/node": "^22.20.7",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
     "eslint": "^9.39.5",
     "fake-indexeddb": "^6.2.8",
     "globals": "^17.14.0",
@@ -29,5 +35,7 @@
     "vite-plugin-pwa": "^2.0.0",
     "vitest": "^5.1.2",
     "workbox-window": "^7.4.1"
-  }
+  },
+  "main": "desktop/main.cjs",
+  "author": "PT2VHF"
 }

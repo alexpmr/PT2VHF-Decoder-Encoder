@@ -79,32 +79,87 @@ export function exportAdif(qsos: readonly Qso[], opts: ExportOptions = {}): stri
   return out;
 }
 
-/** Lê um arquivo .adi. Campos desconhecidos são ignorados. */
-export function parseAdif(text: string): Qso[] {
+export interface AdifImport {
+  qsos: Qso[];
+  /** Registros válidos ignorados por terem MODE diferente de CW. */
+  skippedNonCw: number;
+}
+
+const utf8 = new TextDecoder('utf-8', { fatal: true });
+const cp1252 = new TextDecoder('windows-1252');
+function decodeField(bytes: Uint8Array): string {
+  try {
+    return utf8.decode(bytes);
+  } catch {
+    return cp1252.decode(bytes); // logs antigos em Latin-1/Windows-1252
+  }
+}
+
+/** O campo termina onde começa a próxima tag (ou no fim), admitindo espaços entre eles. */
+function fitsAt(bytes: Uint8Array, end: number): boolean {
+  if (end > bytes.length) return false;
+  let i = end;
+  while (i < bytes.length && (bytes[i] === 0x20 || bytes[i] === 0x09 || bytes[i] === 0x0a || bytes[i] === 0x0d)) i++;
+  return i === bytes.length || bytes[i] === 0x3c;
+}
+
+/** Fim do campo contando `len` caracteres UTF-8 a partir de `start`. */
+function charEnd(bytes: Uint8Array, start: number, len: number): number {
+  let i = start;
+  for (let n = 0; n < len && i < bytes.length; n++) {
+    i++;
+    while (i < bytes.length && ((bytes[i] as number) & 0xc0) === 0x80) i++;
+  }
+  return i;
+}
+
+/**
+ * Lê um arquivo .adi (texto ou bytes). Campos desconhecidos são ignorados e só QSOs de CW são importados.
+ * O tamanho dos campos pode estar em bytes UTF-8 ou em caracteres: vale o que fechar com a próxima tag.
+ */
+export function parseAdifFile(input: string | Uint8Array): AdifImport {
+  const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input;
+  // Um caractere por byte: as posições do regex são posições em bytes.
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+
+  const result: AdifImport = { qsos: [], skippedNonCw: 0 };
   let pos = 0;
   const eoh = text.search(/<eoh>/i);
   if (eoh >= 0) pos = eoh + 5;
-  else if (text[0] !== '<') return []; // cabeçalho sem <EOH>: inválido
+  else if (text[0] !== '<') return result; // cabeçalho sem <EOH>: inválido
 
-  const qsos: Qso[] = [];
   let rec: Record<string, string> = {};
   const tag = /<([A-Za-z0-9_]+)(?::(\d+)(?::[A-Za-z])?)?>/g;
   tag.lastIndex = pos;
   for (let m = tag.exec(text); m; m = tag.exec(text)) {
     const name = (m[1] as string).toUpperCase();
     if (name === 'EOR') {
+      const mode = rec.MODE?.trim().toUpperCase();
       const q = recordToQso(rec);
-      if (q) qsos.push(q);
+      if (q && mode && mode !== 'CW') result.skippedNonCw++;
+      else if (q) result.qsos.push(q);
       rec = {};
       continue;
     }
     if (m[2] === undefined) continue;
     const len = Number(m[2]);
     const start = m.index + m[0].length;
-    rec[name] = text.slice(start, start + len);
-    tag.lastIndex = start + len;
+    let end = start + len;
+    if (!fitsAt(bytes, end)) {
+      const alt = charEnd(bytes, start, len);
+      if (fitsAt(bytes, alt)) end = alt;
+    }
+    end = Math.min(end, bytes.length);
+    rec[name] = decodeField(bytes.subarray(start, end));
+    tag.lastIndex = end;
   }
-  return qsos;
+  return result;
+}
+
+/** Lê um arquivo .adi e devolve só os QSOs de CW. */
+export function parseAdif(input: string | Uint8Array): Qso[] {
+  return parseAdifFile(input).qsos;
 }
 
 function recordToQso(r: Record<string, string>): Qso | null {

@@ -3,6 +3,7 @@
 export type WorkletCommand =
   | { type: 'tune'; hz: number }
   | { type: 'afc'; enabled: boolean }
+  | { type: 'autotune'; enabled: boolean }
   | { type: 'nr'; id: string }
   | { type: 'reset' };
 
@@ -12,6 +13,7 @@ export interface StatusEvent {
   tunedHz: number;
   afcOffsetHz: number;
   afc: boolean;
+  autoTune: boolean;
   nr: string;
   wpm: number;
   effectiveWpm: number;

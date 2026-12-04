@@ -6,7 +6,7 @@ import type { StatusEvent } from './audio/messages';
 import { synthesizeCw } from './dsp/cwSynth';
 import { listNoiseReducers } from './dsp/nr/registry';
 import { encodeWav } from './dsp/wav';
-import { exportAdif, parseAdif } from './log/adif';
+import { exportAdif, parseAdifFile } from './log/adif';
 import { nowUtc, type Qso } from './log/qso';
 import { QsoRepository } from './log/qsoRepository';
 import { clampTone } from './ui/waterfallMath';
@@ -59,6 +59,7 @@ wfAuto.addEventListener('change', () => {
 waterfall.onAutoLevel = (lvl) => (wfLevel.value = String(Math.round(lvl)));
 $<HTMLInputElement>('wf-contrast').addEventListener('input', (e) => (waterfall.contrast = Number((e.target as HTMLInputElement).value)));
 $<HTMLInputElement>('afc').addEventListener('change', (e) => engine.send({ type: 'afc', enabled: (e.target as HTMLInputElement).checked }));
+$<HTMLInputElement>('autotune').addEventListener('change', (e) => engine.send({ type: 'autotune', enabled: (e.target as HTMLInputElement).checked }));
 nrSel.addEventListener('change', () => engine.send({ type: 'nr', id: nrSel.value }));
 monitor.addEventListener('change', () => engine.setMonitor(monitor.checked));
 $('btn-clear').addEventListener('click', () => {
@@ -84,6 +85,8 @@ function showStatus(s: StatusEvent): void {
   $('m-snr').textContent = s.signal ? `${fmt(s.snrDb, 0)} dB` : '—';
   $('m-key').classList.toggle('on', s.keyDown);
   waterfall.setMarkers(s.tunedHz, s.toneHz);
+  // A sintonia automática pode mudar a frequência: mantém o campo em dia (sem atrapalhar quem está digitando).
+  if (document.activeElement !== toneInput) toneInput.value = String(Math.round(s.tunedHz));
 }
 
 engine.onEvent = (e) => {
@@ -122,15 +125,21 @@ async function applySettings(): Promise<void> {
   engine.setMonitor(monitor.checked);
   engine.send({ type: 'tune', hz: currentTone() });
   engine.send({ type: 'afc', enabled: $<HTMLInputElement>('afc').checked });
+  engine.send({ type: 'autotune', enabled: $<HTMLInputElement>('autotune').checked });
   engine.send({ type: 'nr', id: nrSel.value });
 }
 
 btnMic.addEventListener('click', async () => {
   try {
-    await engine.startMic(deviceSel.value || undefined, currentTone());
+    const voiceFilters = await engine.startMic(deviceSel.value || undefined, currentTone());
     await applySettings();
     await refreshDevices();
-    setInputStatus(`Recebendo áudio ao vivo a ${engine.sampleRate} Hz.`);
+    if (voiceFilters.length) {
+      // Esses filtros são feitos para voz e apagam ou picotam o tom de CW.
+      setInputStatus(`Atenção: ${voiceFilters.join(', ')} continuam ligados nesta entrada e podem apagar o CW. Desligue as melhorias de áudio do microfone no Windows (Configurações › Sistema › Som › microfone › Melhorias de áudio) ou use a entrada de linha da placa de som.`, true);
+    } else {
+      setInputStatus(`Recebendo áudio ao vivo a ${engine.sampleRate} Hz.`);
+    }
     setRunning(true);
   } catch (err) {
     setInputStatus(`Não foi possível abrir a entrada de áudio: ${(err as Error).message}`, true);
@@ -307,7 +316,7 @@ $<HTMLInputElement>('import').addEventListener('change', async (e) => {
   const file = input.files?.[0];
   input.value = '';
   if (!file || !repo) return;
-  const qsos = parseAdif(await file.text());
+  const { qsos, skippedNonCw } = parseAdifFile(new Uint8Array(await file.arrayBuffer()));
   let ok = 0;
   let fail = 0;
   for (const q of qsos) {
@@ -318,7 +327,7 @@ $<HTMLInputElement>('import').addEventListener('change', async (e) => {
       fail++;
     }
   }
-  setLogMsg(`Importados ${ok} QSO(s)${fail ? `, ${fail} rejeitado(s) por dados inválidos` : ''}.`, fail > 0);
+  setLogMsg(`Importados ${ok} QSO(s)${fail ? `, ${fail} rejeitado(s) por dados inválidos` : ''}${skippedNonCw ? `, ${skippedNonCw} ignorado(s) por não serem CW` : ''}.`, fail > 0);
   await renderLog();
 });
 

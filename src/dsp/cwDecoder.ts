@@ -4,7 +4,9 @@
  * Cadeia:
  *  1. Detecção do tom: oscilador local (NCO) na frequência sintonizada, mistura
  *     para banda base (I/Q) e integração em blocos de 5 ms. Equivale a um
- *     Goertzel deslizante, com largura de banda de ~200 Hz.
+ *     Goertzel deslizante. Antes da integração, I e Q passam por um filtro de
+ *     canal (passa-baixas Butterworth de 4ª ordem), que acompanha o NCO e
+ *     rejeita estações vizinhas (QRM) a partir de ~150 Hz do tom.
  *  2. Envoltória: módulo de I/Q, suavizado por média móvel de k blocos, com k
  *     adaptado à velocidade (aprox. 1/3 do ponto).
  *  3. Limiar adaptativo com histerese: piso de ruído (percentil 20 dos últimos
@@ -17,9 +19,20 @@
  *     (entre caracteres/entre palavras), o que também cobre Farnsworth.
  *  6. Tabela Morse.
  *
+ * Noise blanker: estalos (QRN) são rajadas curtas de energia fora do canal.
+ * Cada bloco é comparado com o piso dessa energia; rajadas de até 15 ms são
+ * apagadas (o decoder mantém o último valor bom), mas a manipulação de uma
+ * estação vizinha, que dura mais, não. Custa 20 ms de atraso.
+ *
+ * Compensação de peso: eco da sala, filtro do rádio e keyer com "weight"
+ * alongam as marcas e encurtam os espaços na mesma medida. Num CW correto o
+ * ponto e o espaço entre elementos têm a mesma duração; a diferença medida
+ * entre eles (metade para cada lado) é descontada das marcas e somada aos espaços.
+ *
  * AFC fino: discriminador de fase entre blocos consecutivos durante as marcas;
  * corrige o NCO e acompanha a deriva do tom.
  */
+import { Biquad } from './biquad';
 import { decodeSymbol } from './morse';
 
 export interface CwDecoderOptions {
@@ -37,6 +50,8 @@ export interface CwDecoderOptions {
   initialWpm?: number;
   /** relação mínima marca/ruído (amplitude) para decodificar. Padrão 6 (15,6 dB) */
   squelchRatio?: number;
+  /** meia largura do filtro de canal em banda base (Hz). Padrão 100 (canal de 200 Hz) */
+  channelHz?: number;
 }
 
 export const USEFUL_MIN_HZ = 300;
@@ -49,6 +64,38 @@ const HISTORY = 24;
 const NOISE_WINDOW_SEC = 3;
 const NOISE_PERCENTILE = 0.2;
 const MAX_SMOOTH = 8;
+/** Atraso do noise blanker, em blocos (precisa ver o fim da rajada). */
+const NB_DELAY = 4;
+/** Rajada mais longa tratada como estalo, em blocos (15 ms). */
+const NB_MAX_BURST = 3;
+/** Energia fora do canal acima do piso que conta como rajada (10 dB). */
+const NB_RATIO = 10;
+/** ...e também comparável à energia no canal: o vazamento das bordas do próprio sinal fica ~20 dB abaixo. */
+const NB_VS_CHANNEL = 0.3;
+/** Janela da taxa de rajadas, em blocos (1 s). */
+const NB_RATE_BLOCKS = 200;
+/**
+ * Mais rajadas que isso por segundo não é QRN (estalos vêm a cada ~100 ms ou mais),
+ * é zumbido periódico (60–120 pulsos/s): o blanker fica desligado.
+ */
+const NB_MAX_BURSTS = 20;
+/** Piso de ruído medido antes de liberar a decodificação (s). */
+const WARMUP_SEC = 0.5;
+/**
+ * Coerência mínima do caractere (0 a 1) para ele virar texto. Um tom dá perto de 1 mesmo com
+ * sinal fraco, eco, QSB ou sintonia fora; ruído no canal dá perto de 0,15.
+ */
+const CHAR_COHERENCE = 0.7;
+/** Pares de blocos a partir dos quais o caractere decide sozinho (menos que isso, exige tom já estabelecido). */
+const CHAR_MIN_PAIRS = 10;
+/** Janela da média móvel da qualidade do tom, em blocos fortes (~120 ms de marca). */
+const TONE_WINDOW = 24;
+/** Qualidade do tom a partir da qual ele conta como estabelecido. */
+const TONE_MIN_QUALITY = 0.6;
+/** Subida do nível de marca por bloco com o sinal já presente (antes 0,5: seguia os picos). */
+const MARK_ATTACK = 0.2;
+/** Acompanhamento do nível de marca por bloco de tecla abaixada (antes 0,02: lento para o QSB). */
+const MARK_TRACK = 0.05;
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 
@@ -102,14 +149,44 @@ export class CwDecoder {
   private userHz: number;
   private ncoHz: number;
   private phase = 0;
+  // Filtro de canal em banda base: 2 seções biquad (Butterworth 4ª ordem) em I e em Q.
+  private readonly chI: Biquad[];
+  private readonly chQ: Biquad[];
 
   // Integração do bloco atual
   private accI = 0;
   private accQ = 0;
   private accN = 0;
+  private accW = 0;
+  // Noise blanker: fila de blocos (I, Q, energia fora do canal) e piso dessa energia.
+  private readonly nbI = new Float64Array(8);
+  private readonly nbQ = new Float64Array(8);
+  private readonly nbW = new Float64Array(8);
+  private readonly nbOut = new Float64Array(8);
+  private readonly nbHigh: boolean[] = new Array<boolean>(8).fill(false);
+  private nbCount = 0;
+  private nbRingUntil = -1;
+  /** blocos em que começaram as rajadas recentes (último segundo) */
+  private readonly nbBursts: number[] = [];
+  private readonly nbRing: Float64Array;
+  private nbPos = 0;
+  private nbFilled = 0;
+  private nbFloor = 0;
+  private holdI = 0;
+  private holdQ = 0;
+  private warmupBlocks: number;
   private prevI = 0;
   private prevQ = 0;
   private prevMark = false;
+  // Coerência do tom (fasores unitários da diferença de fase entre blocos fortes consecutivos)
+  private prevMag = 0;
+  private prevStrong = false;
+  private cohRe = 0; // do caractere em montagem
+  private cohIm = 0;
+  private cohN = 0;
+  private toneRe = 0; // média móvel
+  private toneIm = 0;
+  private rejected = 0;
 
   // Envoltória e níveis
   private readonly smoothI = new Float64Array(MAX_SMOOTH);
@@ -144,6 +221,10 @@ export class CwDecoder {
   private wordThreshold: number;
   private provisional: number | null = null;
   private lastMark = Infinity;
+  // Compensação de peso (s): marca observada = verdadeira + weight; espaço = verdadeiro − weight.
+  private weight = 0;
+  private dotMarks: number[] = [];
+  private elemGaps: number[] = [];
 
   private output = '';
   private _text = '';
@@ -164,6 +245,16 @@ export class CwDecoder {
     this.userHz = clamp(opts.toneHz, this.minHz, this.maxHz);
     this.ncoHz = this.userHz;
     this.noiseRing = new Float64Array(Math.round(NOISE_WINDOW_SEC / this.blockSec));
+    this.nbRing = new Float64Array(this.noiseRing.length);
+    this.warmupBlocks = Math.round(WARMUP_SEC / this.blockSec);
+    const channel = opts.channelHz ?? 100;
+    const section = (q: number) => {
+      const b = new Biquad();
+      b.setLowpass(opts.sampleRate, channel, q);
+      return b;
+    };
+    this.chI = [section(0.5412), section(1.3066)];
+    this.chQ = [section(0.5412), section(1.3066)];
   }
 
   /** Frequência atual do tom (sintonia + correção do AFC). */
@@ -197,7 +288,7 @@ export class CwDecoder {
 
   /** Há sinal acima do squelch? */
   get signalPresent(): boolean {
-    return this.markLevel > this.noiseLevel * this.squelchRatio;
+    return this.noiseFilled >= this.warmupBlocks && this.markLevel > this.noiseLevel * this.squelchRatio;
   }
 
   /** Relação marca/ruído da envoltória, em dB. */
@@ -215,10 +306,15 @@ export class CwDecoder {
     return this._text;
   }
 
-  /** Nova sintonia do operador. Zera a correção do AFC. */
+  /** Nova sintonia (operador ou sintonia automática). Zera a correção do AFC e descarta o caractere em montagem. */
   setTone(hz: number): void {
     this.userHz = clamp(hz, this.minHz, this.maxHz);
     this.ncoHz = this.userHz;
+    this.marks = [];
+    this.cohRe = 0;
+    this.cohIm = 0;
+    this.cohN = 0;
+    this.prevStrong = false;
   }
 
   reset(): void {
@@ -229,6 +325,10 @@ export class CwDecoder {
     this.charGap = 3 * this.dot;
     this.wordThreshold = 5 * this.dot;
     this.provisional = null;
+    this.lastMark = Infinity;
+    this.weight = 0;
+    this.dotMarks = [];
+    this.elemGaps = [];
     this._text = '';
     this.keyState = false;
     this.rawState = false;
@@ -236,6 +336,26 @@ export class CwDecoder {
     this.segStart = this.time;
     this.spaceFlushedChar = false;
     this.pendingWordCheck = false;
+    this.cohRe = 0;
+    this.cohIm = 0;
+    this.cohN = 0;
+    this.toneRe = 0;
+    this.toneIm = 0;
+    this.prevStrong = false;
+    this.rejected = 0;
+  }
+
+  /**
+   * Qualidade do tom, de 0 a 1: perto de 1 para um tom contínuo (CW), perto de 0 para ruído.
+   * Média móvel sobre os últimos blocos fortes.
+   */
+  get toneQuality(): number {
+    return Math.hypot(this.toneRe, this.toneIm);
+  }
+
+  /** Quantos "caracteres" foram descartados por não serem um tom (ruído, estalos). */
+  get rejectedCount(): number {
+    return this.rejected;
   }
 
   /** Processa amostras e devolve o texto novo decodificado. */
@@ -243,8 +363,11 @@ export class CwDecoder {
     const w = (2 * Math.PI) / this.sampleRate;
     for (let i = 0; i < samples.length; i++) {
       const x = samples[i] as number;
-      this.accI += x * Math.cos(this.phase);
-      this.accQ -= x * Math.sin(this.phase);
+      this.accW += x * x;
+      const bi = (this.chI[1] as Biquad).process((this.chI[0] as Biquad).process(x * Math.cos(this.phase)));
+      const bq = (this.chQ[1] as Biquad).process((this.chQ[0] as Biquad).process(-x * Math.sin(this.phase)));
+      this.accI += bi;
+      this.accQ += bq;
       this.phase += w * this.ncoHz;
       if (this.phase > Math.PI) this.phase -= 2 * Math.PI;
       if (++this.accN === this.blockLen) this.onBlock();
@@ -254,6 +377,9 @@ export class CwDecoder {
 
   /** Fim do fluxo: fecha o caractere pendente. */
   flush(): string {
+    // Esvazia a fila do noise blanker.
+    for (let j = Math.max(0, this.nbCount - NB_DELAY); j < this.nbCount; j++) this.emitBlock(j, this.nbCount + NB_DELAY);
+    this.nbCount = 0;
     if (this.keyState) {
       this.onMarkEnd(this.time - this.segStart);
       this.keyState = false;
@@ -281,9 +407,74 @@ export class CwDecoder {
     const scale = 2 / this.accN;
     const zi = this.accI * scale;
     const zq = this.accQ * scale;
+    const power = this.accW / this.accN;
     this.accI = 0;
     this.accQ = 0;
+    this.accW = 0;
     this.accN = 0;
+
+    const n = this.nbCount++;
+    const slot = n & 7;
+    this.nbI[slot] = zi;
+    this.nbQ[slot] = zq;
+    this.nbW[slot] = power;
+    // Energia fora do canal do bloco anterior (agora que já se conhece o seguinte).
+    if (n >= 2) {
+      const p = (n - 1) & 7;
+      let inCh = 0;
+      for (const j of [n - 2, n - 1, n]) inCh = Math.max(inCh, ((this.nbI[j & 7] as number) ** 2 + (this.nbQ[j & 7] as number) ** 2) / 2);
+      const out = Math.max(0, (this.nbW[p] as number) - inCh);
+      this.nbOut[p] = out;
+      this.nbHigh[p] = this.nbFilled >= 40 && out > NB_RATIO * this.nbFloor && out > NB_VS_CHANNEL * inCh;
+      this.nbRing[this.nbPos] = out;
+      this.nbPos = (this.nbPos + 1) % this.nbRing.length;
+      this.nbFilled = Math.min(this.nbRing.length, this.nbFilled + 1);
+      if (this.nbFilled < 40 || this.nbPos % 20 === 0) {
+        const vals = Array.from(this.nbRing.subarray(0, this.nbFilled)).sort((a, b) => a - b);
+        this.nbFloor = vals[Math.floor(vals.length / 2)] as number;
+      }
+    }
+    if (n >= NB_DELAY) this.emitBlock(n - NB_DELAY, n - 1);
+  }
+
+  /** Decide se o bloco `d` é estalo (conhecendo rajadas até `known`) e passa ao detector. */
+  private emitBlock(d: number, known: number): void {
+    const high = (j: number) => j >= 0 && j <= known && j > d - 8 && (this.nbHigh[j & 7] as boolean);
+    // Rajadas frequentes demais não são estalos (zumbido/buzz da rede em pulsos a cada 8–17 ms):
+    // apagá-las seguraria o último I/Q quase o tempo todo e "encheria" os espaços com a marca.
+    while (this.nbBursts.length > 0 && (this.nbBursts[0] as number) < d - NB_RATE_BLOCKS) this.nbBursts.shift();
+    const busy = this.nbBursts.length > NB_MAX_BURSTS;
+    let blank = !busy && d <= this.nbRingUntil;
+    if (high(d)) {
+      let s = d;
+      while (high(s - 1) && d - s < NB_MAX_BURST) s--;
+      let e = d;
+      while (high(e + 1) && e - s < NB_MAX_BURST) e++;
+      // Curta e destacada dos blocos vizinhos (um sinal contínuo forte nunca é).
+      let peak = 0;
+      for (let j = s; j <= e; j++) peak = Math.max(peak, this.nbOut[j & 7] as number);
+      const around = Math.max(this.nbFloor, s > 0 ? (this.nbOut[(s - 1) & 7] as number) : 0, this.nbOut[(e + 1) & 7] as number);
+      if (e - s + 1 <= NB_MAX_BURST && e < known && peak > NB_RATIO * around) {
+        if (d === s) this.nbBursts.push(d); // conta cada rajada uma vez
+        if (!busy) {
+          blank = true;
+          this.nbRingUntil = Math.max(this.nbRingUntil, e + 4); // o filtro de canal ainda "toca" ~20 ms
+        }
+      }
+    }
+    let zi = this.nbI[d & 7] as number;
+    let zq = this.nbQ[d & 7] as number;
+    if (blank) {
+      zi = this.holdI;
+      zq = this.holdQ;
+    } else {
+      this.holdI = zi;
+      this.holdQ = zq;
+    }
+    this.coreBlock(zi, zq, blank);
+  }
+
+  private coreBlock(zi: number, zq: number, blanked: boolean): void {
     this.time += this.blockSec;
 
     const mag = Math.hypot(zi, zq);
@@ -305,11 +496,29 @@ export class CwDecoder {
     }
     const env = Math.hypot(si, sq) / k;
 
-    this.updateLevels(env);
+    if (!blanked) this.updateLevels(env);
 
-    // AFC fino: diferença de fase entre blocos consecutivos de marca.
-    const isMarkBlock = this.signalPresent && this.keyState && mag > this.thresholdOn();
-    if (this.afcEnabled && isMarkBlock && this.prevMark) {
+    // Coerência do tom: num sinal CW a fase avança igual de um bloco para o seguinte; em ruído
+    // (estática, sala, ruído que sobe e desce) ela é aleatória. Soma os fasores unitários da
+    // diferença de fase dos blocos fortes: do caractere em montagem e numa média móvel.
+    const strong = !blanked && this.signalPresent && mag > this.thresholdOff();
+    if (strong && this.prevStrong) {
+      const norm = mag * this.prevMag;
+      const uRe = (zi * this.prevI + zq * this.prevQ) / norm;
+      const uIm = (zq * this.prevI - zi * this.prevQ) / norm;
+      this.cohRe += uRe;
+      this.cohIm += uIm;
+      this.cohN++;
+      this.toneRe += (uRe - this.toneRe) / TONE_WINDOW;
+      this.toneIm += (uIm - this.toneIm) / TONE_WINDOW;
+    }
+    this.prevStrong = strong;
+    this.prevMag = mag;
+
+    // AFC fino: diferença de fase entre blocos consecutivos de marca. Só com tom de verdade:
+    // em ruído a fase é aleatória e a sintonia ficaria passeando.
+    const isMarkBlock = this.signalPresent && this.keyState && mag > this.thresholdOn() && this.toneQuality >= TONE_MIN_QUALITY;
+    if (this.afcEnabled && !blanked && isMarkBlock && this.prevMark) {
       const re = zi * this.prevI + zq * this.prevQ;
       const im = zq * this.prevI - zi * this.prevQ;
       const dphi = Math.atan2(im, re);
@@ -346,10 +555,17 @@ export class CwDecoder {
       const vals = Array.from(this.noiseRing.subarray(0, this.noiseFilled)).sort((a, b) => a - b);
       this.noiseLevel = vals[Math.floor(vals.length * NOISE_PERCENTILE)] as number;
     }
-    // Nível de marca: ataque rápido, acompanha a média durante marcas e decai
-    // devagar (~2 s) durante espaços.
-    if (env > this.markLevel) this.markLevel += 0.5 * (env - this.markLevel);
-    else if (this.keyState) this.markLevel += 0.02 * (env - this.markLevel);
+    // Aquecimento: só mede o ruído (estalos e transitórios do início não contam como sinal).
+    if (this.noiseFilled < this.warmupBlocks) {
+      this.markLevel = this.noiseLevel;
+      return;
+    }
+    // Nível de marca: ataque rápido na aquisição; com o sinal já presente sobe mais
+    // devagar, para ficar na média e não nos picos do flutter (senão o limiar encosta
+    // nos vales e parte os elementos). Durante as marcas acompanha a média em ~100 ms
+    // de tecla abaixada (segue a queda do QSB) e decai devagar (~2 s) nos espaços.
+    if (env > this.markLevel) this.markLevel += (this.signalPresent ? MARK_ATTACK : 0.5) * (env - this.markLevel);
+    else if (this.keyState) this.markLevel += MARK_TRACK * (env - this.markLevel);
     else this.markLevel -= (this.markLevel - this.noiseLevel) * (this.blockSec / 2);
   }
 
@@ -385,7 +601,7 @@ export class CwDecoder {
     // Espaço em curso: fecha o caractere assim que passar do limiar.
     if (!this.keyState) {
       const elapsed = this.time - this.segStart;
-      if (!this.spaceFlushedChar && this.marks.length > 0 && elapsed > 2 * this.provisionalDot()) {
+      if (!this.spaceFlushedChar && this.marks.length > 0 && elapsed + this.weight > 2 * this.provisionalDot()) {
         this.flushChar();
         this.spaceFlushedChar = true;
       }
@@ -421,7 +637,7 @@ export class CwDecoder {
    */
   private provisionalDot(): number {
     if (this.provisional === null) {
-      this.provisional = this.ownDot() ?? this.estimateDot([...this.markHistory, ...this.marks].slice(-HISTORY));
+      this.provisional = this.ownDot() ?? this.estimateDot([...this.markHistory, ...this.marks.map((m) => this.corr(m))].slice(-HISTORY));
     }
     return this.provisional;
   }
@@ -431,20 +647,40 @@ export class CwDecoder {
    * do histórico (mudança brusca de velocidade), devolve o ponto dele.
    */
   private ownDot(): number | null {
-    const own = twoClusters(this.marks, 2);
+    const own = twoClusters(this.marks.map((m) => this.corr(m)), 2);
     if (!own) return null;
     const d = clamp(0.5 * own.low + 0.5 * (own.high / 3), MIN_DOT, MAX_DOT);
     return d / this.dot > 1.5 || this.dot / d > 1.5 ? d : null;
   }
 
+  /** Duração da marca sem o peso. */
+  private corr(m: number): number {
+    return Math.max(MIN_DOT * 0.5, m - this.weight);
+  }
+
+  private updateWeight(): void {
+    if (this.dotMarks.length < 6 || this.elemGaps.length < 6) return;
+    const w = (median(this.dotMarks) - median(this.elemGaps)) / 2;
+    this.weight = clamp(w, -0.3 * this.dot, 0.5 * this.dot);
+  }
+
   private forgetRhythm(): void {
+    this.weight = 0;
+    this.dotMarks = [];
+    this.elemGaps = [];
     this.markHistory = [];
     this.gapHistory = [];
     this.provisional = null;
   }
 
-  private onSpaceEnd(d: number): void {
+  private onSpaceEnd(raw: number): void {
+    const d = raw + this.weight;
     const afterChar = this.marks.length > 0 || this.pendingWordCheck;
+    if (this.marks.length > 0 && d <= 2 * this.provisionalDot()) {
+      // espaço entre elementos: alimenta a compensação de peso
+      this.elemGaps.push(raw);
+      if (this.elemGaps.length > HISTORY) this.elemGaps.shift();
+    }
     if (afterChar && d > 2 * this.provisionalDot()) {
       if (this.marks.length > 0) this.flushChar();
       // Espaço longo: entre caracteres ou entre palavras. Decide com o histórico
@@ -464,14 +700,36 @@ export class CwDecoder {
 
   private flushChar(): void {
     if (this.marks.length === 0) return;
+    // Só vira texto o que foi um TOM: coerência alta nos blocos do caractere e, se ele for
+    // curto demais para decidir sozinho, tom já estabelecido antes. O que não passa é
+    // descartado sem entrar na estatística de ritmo (ruído não muda a velocidade estimada).
+    const coherence = this.cohN > 0 ? Math.hypot(this.cohRe, this.cohIm) / this.cohN : 0;
+    const tonal = coherence >= CHAR_COHERENCE && (this.cohN >= CHAR_MIN_PAIRS || this.toneQuality >= TONE_MIN_QUALITY);
+    this.cohRe = 0;
+    this.cohIm = 0;
+    this.cohN = 0;
+    if (!tonal) {
+      this.marks = [];
+      this.provisional = null;
+      this.rejected++;
+      return;
+    }
     if (this.ownDot() !== null) this.forgetRhythm();
-    for (const m of this.marks) {
+    const marks = this.marks.map((m) => this.corr(m));
+    for (const m of marks) {
       this.markHistory.push(m);
       if (this.markHistory.length > HISTORY) this.markHistory.shift();
     }
     this.updateDot();
     const thr = Math.sqrt(this.dot * 3 * this.dot) * 1.0;
-    const code = this.marks.map((m) => (m < thr ? '.' : '-')).join('');
+    const code = marks.map((m) => (m < thr ? '.' : '-')).join('');
+    this.marks.forEach((m, i) => {
+      if (code[i] === '.') {
+        this.dotMarks.push(m);
+        if (this.dotMarks.length > HISTORY) this.dotMarks.shift();
+      }
+    });
+    this.updateWeight();
     this.marks = [];
     this.emit(decodeSymbol(code));
     this.pendingWordCheck = true;

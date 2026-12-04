@@ -1,0 +1,78 @@
+name: Instalador Windows (teste)
+
+# Gera o instalador NSIS do app desktop (Electron) para TESTE.
+# O .exe fica como artefato do workflow (14 dias). Não cria release, tag
+# nem publica no site; isso só acontece com autorização explícita.
+# O instalador NÃO é assinado: o Windows SmartScreen vai exibir um aviso.
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: win-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Testes (unitários e simulações)
+        run: npm test
+      - name: Gerar instalador NSIS
+        run: npm run dist:win
+      - name: SHA-256
+        shell: pwsh
+        run: |
+          Get-ChildItem release -Filter 'PT2VHF-CW-Setup-*.exe' | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Tee-Object -FilePath release/SHA256SUMS.txt
+      - name: Entrada do updates.json do site (produto cw)
+        shell: pwsh
+        run: |
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $f = Get-Item "release/PT2VHF-CW-Setup-$v.exe"
+          [ordered]@{
+            name = 'PT2VHF CW Decoder'; version = $v; date = (Get-Date -Format 'yyyy-MM-dd')
+            page = 'https://www.pt2vhf.com/cw'; notes = 'Versão de teste. Apenas recepção.'
+            files = @([ordered]@{
+              category = 'windows-installer'; counterKey = 'win-setup-x64'; kind = 'installer'
+              architecture = 'x64'; platform = 'windows-x64'; label = 'Windows — Instalador'; name = $f.Name
+              url = "https://www.pt2vhf.com/downloads/cw-decoder/$($f.Name)"
+              size = $f.Length; sha256 = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+              detail = 'Windows 10/11 64 bits'
+            })
+            updateEndpoint = 'https://www.pt2vhf.com/update.php?product=cw'
+          } | ConvertTo-Json -Depth 5 | Tee-Object -FilePath release/cw-update.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PT2VHF-CW-Setup-windows-x64
+          path: |
+            release/PT2VHF-CW-Setup-*.exe
+            release/SHA256SUMS.txt
+            release/cw-update.json
+          retention-days: 14
+          if-no-files-found: error
+      # O app de verdade com um WAV no lugar do microfone: getUserMedia -> AudioWorklet -> decoder -> tela.
+      # Áudio sintético, sem hardware. Ainda informativo (não reprova o workflow) até se mostrar estável no runner.
+      - name: App real com WAV no lugar do microfone (CW e ruído)
+        continue-on-error: true
+        run: node scripts/e2e-app.cjs e2e-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-app
+          path: e2e-out/e2e-app.json
+          retention-days: 14
+          if-no-files-found: ignore

@@ -75,8 +75,11 @@ export class AudioEngine {
     if (this.monitorGain) this.monitorGain.gain.value = on ? volume : 0;
   }
 
-  /** Entrada ao vivo. Desliga cancelamento de eco, supressão de ruído e AGC do navegador. */
-  async startMic(deviceId: string | undefined, toneHz: number): Promise<void> {
+  /**
+   * Entrada ao vivo. Desliga cancelamento de eco, supressão de ruído e AGC do navegador.
+   * Devolve os filtros de voz que continuaram ligados (o navegador ou o driver pode ignorar o pedido).
+   */
+  async startMic(deviceId: string | undefined, toneHz: number): Promise<string[]> {
     this.stopInput();
     const ctx = await this.ensureGraph(toneHz);
     this.stream = await navigator.mediaDevices.getUserMedia({
@@ -91,6 +94,13 @@ export class AudioEngine {
     const src = ctx.createMediaStreamSource(this.stream);
     src.connect(this.node!);
     this.source = src;
+    const st = this.stream.getAudioTracks()[0]?.getSettings() ?? {};
+    const names: [keyof MediaTrackSettings, string][] = [
+      ['echoCancellation', 'cancelamento de eco'],
+      ['noiseSuppression', 'supressão de ruído'],
+      ['autoGainControl', 'controle automático de ganho'],
+    ];
+    return names.filter(([k]) => st[k] === true).map(([, label]) => label);
   }
 
   /** Toca um arquivo de áudio (WAV etc.) pela mesma cadeia, em tempo real. */
