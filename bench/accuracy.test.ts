@@ -10,6 +10,7 @@ import { CwPipeline } from '../src/audio/pipeline';
 import { synthesizeCw } from '../src/dsp/cwSynth';
 import { tokenize } from '../src/dsp/morse';
 import { characterErrorRate } from '../src/dsp/textMetrics';
+import { NOISES } from './noise';
 import { referenceOf, SCENARIOS } from './scenarios';
 
 const SEEDS = (process.env.BENCH_SEEDS ?? '1,2,3').split(',').map(Number);
@@ -64,6 +65,22 @@ it('relatório de acurácia', () => {
     rows.push(`| Início | 1ª palavra certa: ${label} (20 WPM, 10 dB) | ${ok}/${FIRST_SEEDS.length} | ${ok >= 9 ? 'bom' : ok >= 6 ? 'regular' : 'ruim'} | — |`);
   }
 
+  // Ruído SEM sinal: quantos caracteres o decoder inventa por minuto (o certo é zero).
+  const NOISE_SEC = 60;
+  const NOISE_FS = 48000; // a taxa real do app
+  for (const noise of NOISES) {
+    let chars = 0;
+    let sample = '';
+    for (const seed of [1, 2]) {
+      const text = decode(noise.make(seed, NOISE_FS, NOISE_SEC), NOISE_FS, 700);
+      chars += text.replace(/\s/g, '').length;
+      if (seed === 1) sample = text.trim().slice(0, 24);
+    }
+    const perMinute = chars / ((2 * NOISE_SEC) / 60);
+    const grade = perMinute <= 1 ? 'ótimo' : perMinute <= 3 ? 'bom' : perMinute <= 10 ? 'regular' : 'ruim';
+    rows.push(`| Ruído sem sinal | ${noise.name} | ${perMinute.toFixed(1)} car/min | ${grade} | ${sample ? '`' + sample.replace(/\|/g, '/') + '`' : '—'} |`);
+  }
+
   let commit = process.env.GITHUB_SHA?.slice(0, 7) ?? '';
   try {
     commit ||= execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
@@ -87,5 +104,5 @@ it('relatório de acurácia', () => {
   writeFileSync('bench/out/acuracia.md', md);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
   process.stdout.write(`\n${md}\n`);
-  expect(rows.length).toBe(SCENARIOS.length + 3);
+  expect(rows.length).toBe(SCENARIOS.length + 3 + NOISES.length);
 }, 1_800_000);

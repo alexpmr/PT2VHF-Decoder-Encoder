@@ -81,6 +81,17 @@ const NB_RATE_BLOCKS = 200;
 const NB_MAX_BURSTS = 20;
 /** Piso de ruído medido antes de liberar a decodificação (s). */
 const WARMUP_SEC = 0.5;
+/**
+ * Coerência mínima do caractere (0 a 1) para ele virar texto. Um tom dá perto de 1 mesmo com
+ * sinal fraco, eco, QSB ou sintonia fora; ruído no canal dá perto de 0,15.
+ */
+const CHAR_COHERENCE = 0.7;
+/** Pares de blocos a partir dos quais o caractere decide sozinho (menos que isso, exige tom já estabelecido). */
+const CHAR_MIN_PAIRS = 10;
+/** Janela da média móvel da qualidade do tom, em blocos fortes (~120 ms de marca). */
+const TONE_WINDOW = 24;
+/** Qualidade do tom a partir da qual ele conta como estabelecido. */
+const TONE_MIN_QUALITY = 0.6;
 /** Subida do nível de marca por bloco com o sinal já presente (antes 0,5: seguia os picos). */
 const MARK_ATTACK = 0.2;
 /** Acompanhamento do nível de marca por bloco de tecla abaixada (antes 0,02: lento para o QSB). */
@@ -167,6 +178,15 @@ export class CwDecoder {
   private prevI = 0;
   private prevQ = 0;
   private prevMark = false;
+  // Coerência do tom (fasores unitários da diferença de fase entre blocos fortes consecutivos)
+  private prevMag = 0;
+  private prevStrong = false;
+  private cohRe = 0; // do caractere em montagem
+  private cohIm = 0;
+  private cohN = 0;
+  private toneRe = 0; // média móvel
+  private toneIm = 0;
+  private rejected = 0;
 
   // Envoltória e níveis
   private readonly smoothI = new Float64Array(MAX_SMOOTH);
@@ -291,6 +311,10 @@ export class CwDecoder {
     this.userHz = clamp(hz, this.minHz, this.maxHz);
     this.ncoHz = this.userHz;
     this.marks = [];
+    this.cohRe = 0;
+    this.cohIm = 0;
+    this.cohN = 0;
+    this.prevStrong = false;
   }
 
   reset(): void {
@@ -312,6 +336,26 @@ export class CwDecoder {
     this.segStart = this.time;
     this.spaceFlushedChar = false;
     this.pendingWordCheck = false;
+    this.cohRe = 0;
+    this.cohIm = 0;
+    this.cohN = 0;
+    this.toneRe = 0;
+    this.toneIm = 0;
+    this.prevStrong = false;
+    this.rejected = 0;
+  }
+
+  /**
+   * Qualidade do tom, de 0 a 1: perto de 1 para um tom contínuo (CW), perto de 0 para ruído.
+   * Média móvel sobre os últimos blocos fortes.
+   */
+  get toneQuality(): number {
+    return Math.hypot(this.toneRe, this.toneIm);
+  }
+
+  /** Quantos "caracteres" foram descartados por não serem um tom (ruído, estalos). */
+  get rejectedCount(): number {
+    return this.rejected;
   }
 
   /** Processa amostras e devolve o texto novo decodificado. */
@@ -454,8 +498,26 @@ export class CwDecoder {
 
     if (!blanked) this.updateLevels(env);
 
-    // AFC fino: diferença de fase entre blocos consecutivos de marca.
-    const isMarkBlock = this.signalPresent && this.keyState && mag > this.thresholdOn();
+    // Coerência do tom: num sinal CW a fase avança igual de um bloco para o seguinte; em ruído
+    // (estática, sala, ruído que sobe e desce) ela é aleatória. Soma os fasores unitários da
+    // diferença de fase dos blocos fortes: do caractere em montagem e numa média móvel.
+    const strong = !blanked && this.signalPresent && mag > this.thresholdOff();
+    if (strong && this.prevStrong) {
+      const norm = mag * this.prevMag;
+      const uRe = (zi * this.prevI + zq * this.prevQ) / norm;
+      const uIm = (zq * this.prevI - zi * this.prevQ) / norm;
+      this.cohRe += uRe;
+      this.cohIm += uIm;
+      this.cohN++;
+      this.toneRe += (uRe - this.toneRe) / TONE_WINDOW;
+      this.toneIm += (uIm - this.toneIm) / TONE_WINDOW;
+    }
+    this.prevStrong = strong;
+    this.prevMag = mag;
+
+    // AFC fino: diferença de fase entre blocos consecutivos de marca. Só com tom de verdade:
+    // em ruído a fase é aleatória e a sintonia ficaria passeando.
+    const isMarkBlock = this.signalPresent && this.keyState && mag > this.thresholdOn() && this.toneQuality >= TONE_MIN_QUALITY;
     if (this.afcEnabled && !blanked && isMarkBlock && this.prevMark) {
       const re = zi * this.prevI + zq * this.prevQ;
       const im = zq * this.prevI - zi * this.prevQ;
@@ -638,6 +700,20 @@ export class CwDecoder {
 
   private flushChar(): void {
     if (this.marks.length === 0) return;
+    // Só vira texto o que foi um TOM: coerência alta nos blocos do caractere e, se ele for
+    // curto demais para decidir sozinho, tom já estabelecido antes. O que não passa é
+    // descartado sem entrar na estatística de ritmo (ruído não muda a velocidade estimada).
+    const coherence = this.cohN > 0 ? Math.hypot(this.cohRe, this.cohIm) / this.cohN : 0;
+    const tonal = coherence >= CHAR_COHERENCE && (this.cohN >= CHAR_MIN_PAIRS || this.toneQuality >= TONE_MIN_QUALITY);
+    this.cohRe = 0;
+    this.cohIm = 0;
+    this.cohN = 0;
+    if (!tonal) {
+      this.marks = [];
+      this.provisional = null;
+      this.rejected++;
+      return;
+    }
     if (this.ownDot() !== null) this.forgetRhythm();
     const marks = this.marks.map((m) => this.corr(m));
     for (const m of marks) {
