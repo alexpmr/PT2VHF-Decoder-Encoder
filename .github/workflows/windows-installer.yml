@@ -64,3 +64,15 @@ jobs:
             release/cw-update.json
           retention-days: 14
           if-no-files-found: error
+      # O app de verdade com um WAV no lugar do microfone: getUserMedia -> AudioWorklet -> decoder -> tela.
+      # Áudio sintético, sem hardware. Ainda informativo (não reprova o workflow) até se mostrar estável no runner.
+      - name: App real com WAV no lugar do microfone (CW e ruído)
+        continue-on-error: true
+        run: node scripts/e2e-app.cjs e2e-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-app
+          path: e2e-out/e2e-app.json
+          retention-days: 14
+          if-no-files-found: ignore
