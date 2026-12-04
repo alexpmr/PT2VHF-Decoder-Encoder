@@ -23,8 +23,6 @@ const [wav, outDir, quietArg] = process.argv.slice(2);
 const QUIET = Number.parseInt(quietArg || '8', 10);
 const PORT = 9225;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-process.on('beforeExit', () => console.error('[depuração] laço de eventos vazio: alguma espera nunca terminou'));
-process.on('exit', (code) => console.error('[depuração] saída ' + code));
 
 async function connect() {
   let target;
@@ -39,13 +37,17 @@ async function connect() {
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
   const pending = new Map();
   let id = 0;
-  ws.onclose = async (ev) => {
-    console.error('[depuração] conexão de depuração fechou: código ' + ev.code + ' motivo ' + ev.reason);
-    try { console.error('[depuração] alvos agora: ' + JSON.stringify((await (await fetch('http://127.0.0.1:' + PORT + '/json')).json()).map((t) => t.type + ' ' + t.url))); } catch (e) { console.error('[depuração] app não responde: ' + e.message); } for (const w of pending.values()) w.reject(new Error('a janela do app fechou')); pending.clear(); };
+  ws.onclose = () => {
+    for (const w of pending.values()) w.reject(new Error('a janela do app fechou'));
+    pending.clear();
+  };
   ws.onmessage = (event) => {
     const m = JSON.parse(event.data);
     const w = pending.get(m.id);
-    if (w) { pending.delete(m.id); m.error ? w.reject(new Error(m.error.message)) : w.resolve(m.result); }
+    if (!w) return;
+    pending.delete(m.id);
+    if (m.error) w.reject(new Error(m.error.message));
+    else w.resolve(m.result);
   };
   const send = (method, params = {}) => new Promise((resolve, reject) => { pending.set(++id, { resolve, reject }); ws.send(JSON.stringify({ id, method, params })); });
   const evaluate = async (expression) => {
