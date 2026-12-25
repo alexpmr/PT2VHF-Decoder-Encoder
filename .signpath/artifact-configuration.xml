@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Configuração de artefato da SignPath (copiar para app.signpath.io > Project > Artifact Configurations).
+  O CI envia um ZIP (actions/upload-artifact) com um EXE do próprio projeto na raiz, em dois pedidos:
+    - pedido "app":   PT2VHF CW.exe (o programa que o instalador copia para o computador)
+    - pedido "setup": PT2VHF-CW-Setup-<versão>.exe (instalador NSIS, já com o programa assinado dentro)
+  Binários de terceiros (Electron/Chromium, ffmpeg, elevate.exe) NÃO são assinados com o certificado da
+  SignPath Foundation. Metadados exigidos pela Foundation: product-name e product-version conferidos.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="*.exe" min-occurs="1" max-occurs="1" product-name="PT2VHF CW" product-version="${version}">
+      <authenticode-sign description="PT2VHF CW" description-url="https://www.pt2vhf.com/cw" />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
