@@ -3,16 +3,24 @@ name: Instalador Windows (teste)
 # Gera o instalador NSIS do app desktop (Electron) para TESTE.
 # O .exe fica como artefato do workflow (14 dias). Não cria release, tag
 # nem publica no site; isso só acontece com autorização explícita.
-# O instalador NÃO é assinado: o Windows SmartScreen vai exibir um aviso.
+# Assinatura (SignPath Foundation): só em disparo manual com "assinar" marcado e com os segredos
+# SIGNPATH_API_TOKEN e SIGNPATH_ORGANIZATION_ID cadastrados. Sem eles o build sai igual, sem
+# assinatura, e o Windows SmartScreen exibe um aviso. Ver docs/SIGNPATH_SETUP.md.
 
 on:
   workflow_dispatch:
+    inputs:
+      assinar:
+        description: 'Assinar pela SignPath (precisa dos segredos e de aprovação manual em app.signpath.io)'
+        type: boolean
+        default: true
   pull_request:
   push:
     branches: [main]
 
 permissions:
   contents: read
+  actions: read # a SignPath lê o artefato enviado pelo job (origem verificada do build)
 
 concurrency:
   group: win-installer-${{ github.ref }}
@@ -21,6 +29,12 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      # Pedidos de assinatura esperam aprovação manual (até 1 h): por isso só em disparo manual.
+      SIGNPATH_ENABLED: ${{ secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORGANIZATION_ID != '' && github.event_name == 'workflow_dispatch' && inputs.assinar }}
+      SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG || 'PT2VHF-CW' }}
+      SIGNPATH_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+      SIGNPATH_ARTIFACT_CONFIG_SLUG: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'initial' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -30,8 +44,125 @@ jobs:
       - run: npm ci
       - name: Testes (unitários e simulações)
         run: npm test
-      - name: Gerar instalador NSIS
-        run: npm run dist:win
+      - name: Empacotar o programa (pasta win-unpacked)
+        run: |
+          npm run build:desktop
+          npx electron-builder --win --dir --publish never
+      - name: Metadados do programa (nome do produto e versão, conferidos pela SignPath)
+        id: meta-app
+        shell: pwsh
+        run: |
+          $info = (Get-Item 'release/win-unpacked/PT2VHF CW.exe').VersionInfo
+          Write-Host "ProductName=[$($info.ProductName)] ProductVersion=[$($info.ProductVersion)] FileVersion=[$($info.FileVersion)]"
+          if ($info.ProductName -ne 'PT2VHF CW') { throw "ProductName inesperado: $($info.ProductName)" }
+          "version=$($info.ProductVersion.Trim())" >> $env:GITHUB_OUTPUT
+
+      # --- SignPath, rodada 1: o programa. Só roda com os dois segredos, em disparo manual. ---
+      - name: "SignPath: separar o programa"
+        if: env.SIGNPATH_ENABLED == 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path signpath/app | Out-Null
+          Copy-Item 'release/win-unpacked/PT2VHF CW.exe' signpath/app/
+      - name: "SignPath: enviar o programa não assinado"
+        id: signpath-upload-app
+        if: env.SIGNPATH_ENABLED == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: signpath-app
+          path: signpath/app/
+          retention-days: 1
+          if-no-files-found: error
+      - name: "SignPath: assinar o programa (aguarda a aprovação manual)"
+        if: env.SIGNPATH_ENABLED == 'true'
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ env.SIGNPATH_ARTIFACT_CONFIG_SLUG }}
+          github-artifact-id: ${{ steps.signpath-upload-app.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(steps.meta-app.outputs.version) }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signpath/app-signed
+      - name: "SignPath: substituir pelo programa assinado"
+        if: env.SIGNPATH_ENABLED == 'true'
+        shell: pwsh
+        run: |
+          $signed = 'signpath/app-signed/PT2VHF CW.exe'
+          if (-not (Test-Path $signed)) { throw 'A SignPath não devolveu o programa' }
+          $sig = Get-AuthenticodeSignature $signed
+          if ($sig.Status -ne 'Valid') { throw "Assinatura do programa: $($sig.Status)" }
+          Write-Host "PT2VHF CW.exe: $($sig.SignerCertificate.Subject)"
+          Copy-Item $signed 'release/win-unpacked/PT2VHF CW.exe' -Force
+
+      - name: Gerar instalador NSIS (a partir da pasta empacotada)
+        run: npx electron-builder --win nsis --prepackaged release/win-unpacked --publish never
+      - name: Metadados do instalador
+        id: meta-setup
+        shell: pwsh
+        run: |
+          $f = Get-ChildItem release -Filter 'PT2VHF-CW-Setup-*.exe' | Select-Object -First 1
+          if (-not $f) { throw 'Instalador não gerado' }
+          $info = $f.VersionInfo
+          Write-Host "$($f.Name): ProductName=[$($info.ProductName)] ProductVersion=[$($info.ProductVersion)] FileVersion=[$($info.FileVersion)]"
+          "version=$("$($info.ProductVersion)".Trim())" >> $env:GITHUB_OUTPUT
+          "name=$($f.Name)" >> $env:GITHUB_OUTPUT
+
+      # --- SignPath, rodada 2: o instalador (já com o programa assinado dentro). ---
+      - name: "SignPath: separar o instalador"
+        if: env.SIGNPATH_ENABLED == 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path signpath/setup | Out-Null
+          Copy-Item "release/${{ steps.meta-setup.outputs.name }}" signpath/setup/
+      - name: "SignPath: enviar o instalador não assinado"
+        id: signpath-upload-setup
+        if: env.SIGNPATH_ENABLED == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: signpath-setup
+          path: signpath/setup/
+          retention-days: 1
+          if-no-files-found: error
+      - name: "SignPath: assinar o instalador (aguarda a aprovação manual)"
+        if: env.SIGNPATH_ENABLED == 'true'
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ env.SIGNPATH_ARTIFACT_CONFIG_SLUG }}
+          github-artifact-id: ${{ steps.signpath-upload-setup.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(steps.meta-setup.outputs.version) }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signpath/setup-signed
+      - name: "SignPath: substituir pelo instalador assinado"
+        if: env.SIGNPATH_ENABLED == 'true'
+        shell: pwsh
+        run: |
+          $name = '${{ steps.meta-setup.outputs.name }}'
+          $signed = Join-Path 'signpath/setup-signed' $name
+          if (-not (Test-Path $signed)) { throw "A SignPath não devolveu $name" }
+          $sig = Get-AuthenticodeSignature $signed
+          if ($sig.Status -ne 'Valid') { throw "Assinatura do instalador: $($sig.Status)" }
+          Write-Host "${name}: $($sig.SignerCertificate.Subject)"
+          Copy-Item $signed "release/$name" -Force
+      - name: Situação da assinatura
+        shell: pwsh
+        run: |
+          if ($env:SIGNPATH_ENABLED -eq 'true') { $s = 'ASSINADO pela SignPath Foundation (programa e instalador).' }
+          else { $s = 'SEM ASSINATURA: faltam os segredos SIGNPATH_API_TOKEN e SIGNPATH_ORGANIZATION_ID, ou este não é um disparo manual com a opção de assinar.' }
+          Write-Host $s
+          "Instalador Windows: $s" >> $env:GITHUB_STEP_SUMMARY
+
+      # O SHA-256 e a entrada do site são calculados depois da assinatura, sobre o arquivo final.
       - name: SHA-256
         shell: pwsh
         run: |
