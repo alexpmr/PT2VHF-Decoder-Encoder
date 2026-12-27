@@ -145,11 +145,15 @@ async function downloadVerified(fetchFn, file, dir, onProgress = () => {}) {
   return dest;
 }
 
-/** Argumentos do powershell.exe para o atualizador externo (apply-update.ps1). */
+/**
+ * Argumentos do powershell.exe para o atualizador externo (apply-update.ps1). `-Detach`: o Node encerra
+ * junto com o app os processos que ele abre diretamente, entao esta primeira chamada so relanca o
+ * atualizador como processo independente e sai.
+ */
 function helperArgs({ script, pid, pkg, destination, executable, version }) {
   return [
     '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-WaitPid', String(pid), '-Package', pkg,
-    '-Destination', destination, '-Executable', executable, '-Mode', 'Setup', '-Version', version,
+    '-Destination', destination, '-Executable', executable, '-Mode', 'Setup', '-Version', version, '-Detach',
   ];
 }
 

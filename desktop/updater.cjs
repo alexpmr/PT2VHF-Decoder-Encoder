@@ -22,6 +22,7 @@ const FIRST_CHECK_MS = 12000;
 const BUSY_RETRY_MS = 60000;
 const FORCE_EXIT_MS = 8000;
 const RESULT_DELAY_MS = 2500;
+const DETACH_TIMEOUT_MS = 30000;
 const DEFER_MS = 24 * 3600 * 1000;
 const PAGE = `${ota.SITE}/cw`;
 
@@ -150,14 +151,26 @@ function applyUpdate(pkg, version) {
   const out = fs.openSync(path.join(tmp, ota.FILES.helperOut), 'w');
   const args = ota.helperArgs({ script, pid: process.pid, pkg, destination: path.dirname(process.execPath), executable: process.execPath, version });
   const child = spawn('powershell.exe', args, ota.helperSpawnOptions(out));
-  child.on('error', (e) => log(`atualizador não abriu (${e.message})`));
-  child.unref();
   fs.closeSync(out);
   ota.writePending(tmp, version, Date.now());
-  // Fecha a janela (solta o áudio), sai do laço de eventos e força a saída em 8 s se algo travar.
-  setTimeout(() => app.exit(0), FORCE_EXIT_MS);
-  for (const w of require('electron').BrowserWindow.getAllWindows()) w.destroy();
-  app.quit();
+  // O processo aberto aqui só relança o atualizador como processo independente (o Node encerraria um
+  // filho direto junto com o app). O app só fecha depois que essa etapa termina.
+  let quitting = false;
+  const quit = () => {
+    if (quitting) return;
+    quitting = true;
+    // Fecha a janela (solta o áudio), sai do laço de eventos e força a saída em 8 s se algo travar.
+    setTimeout(() => app.exit(0), FORCE_EXIT_MS);
+    for (const w of require('electron').BrowserWindow.getAllWindows()) w.destroy();
+    app.quit();
+  };
+  child.on('exit', quit);
+  child.on('error', (e) => {
+    log(`atualizador não abriu (${e.message})`);
+    working = false;
+    setState({ state: 'failed', version });
+  });
+  setTimeout(quit, DETACH_TIMEOUT_MS);
 }
 
 /** Na abertura seguinte: mostra o resultado da última atualização. */

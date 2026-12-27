@@ -10,7 +10,8 @@ param(
     [string]$Destination,
     [string]$Executable,
     [ValidateSet('Setup')][string]$Mode = 'Setup',
-    [string]$Version = ''
+    [string]$Version = '',
+    [switch]$Detach
 )
 $ErrorActionPreference = 'Stop'
 $resultFile = Join-Path $env:TEMP 'PT2VHF-CW-update-result.txt'
@@ -19,6 +20,16 @@ $status = 'erro'
 $detail = ''
 function Write-Step([string]$text) {
     try { "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $text" | Out-File -FilePath $helperLog -Append -Encoding UTF8 } catch { }
+}
+if ($Detach) {
+    # O app (Electron/Node) encerra junto com ele os processos que abre diretamente. Por isso ele abre
+    # este script com -Detach, que so relanca o atualizador como processo independente e sai; o app
+    # espera esta etapa terminar antes de fechar.
+    $argLine = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -WaitPid $WaitPid " +
+        "-Package `"$Package`" -Destination `"$Destination`" -Executable `"$Executable`" -Mode $Mode -Version `"$Version`""
+    Write-Step "relancando o atualizador como processo independente"
+    Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine -WindowStyle Hidden
+    exit 0
 }
 Write-Step "inicio: modo=$Mode versao=$Version pid=$WaitPid destino=$Destination exe=$Executable pacote=$Package"
 

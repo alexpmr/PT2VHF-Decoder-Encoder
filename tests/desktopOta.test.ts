@@ -180,7 +180,7 @@ describe('ota: atualizador externo', () => {
     const args = ota.helperArgs({ script: 'C:\\t\\apply-update.ps1', pid: 4321, pkg: 'C:\\t\\' + NAME, destination: 'C:\\Apps\\PT2VHF CW', executable: 'C:\\Apps\\PT2VHF CW\\PT2VHF CW.exe', version: '0.1.0-beta.7' });
     expect(args).toEqual([
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', 'C:\\t\\apply-update.ps1', '-WaitPid', '4321', '-Package', 'C:\\t\\' + NAME,
-      '-Destination', 'C:\\Apps\\PT2VHF CW', '-Executable', 'C:\\Apps\\PT2VHF CW\\PT2VHF CW.exe', '-Mode', 'Setup', '-Version', '0.1.0-beta.7',
+      '-Destination', 'C:\\Apps\\PT2VHF CW', '-Executable', 'C:\\Apps\\PT2VHF CW\\PT2VHF CW.exe', '-Mode', 'Setup', '-Version', '0.1.0-beta.7', '-Detach',
     ]);
   });
 
@@ -208,6 +208,9 @@ describe('ota: atualizador externo', () => {
     expect(PS1).toContain('/D=');
     expect(PS1).toContain('resultado: $status');
     expect(PS1).toContain('abrindo: $launch');
+    // o Node encerra os filhos diretos junto com o app: o atualizador se relança como processo independente
+    expect(PS1).toContain('[switch]$Detach');
+    expect(PS1).toContain("Start-Process -FilePath 'powershell.exe' -ArgumentList $argLine -WindowStyle Hidden");
     // sem caracteres fora do ASCII: o PowerShell 5.1 lê o arquivo na página de código do sistema
     expect([...PS1].filter((c) => c.charCodeAt(0) > 126).length).toBe(0);
   });
