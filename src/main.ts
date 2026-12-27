@@ -9,6 +9,7 @@ import { encodeWav } from './dsp/wav';
 import { exportAdif, parseAdifFile } from './log/adif';
 import { nowUtc, type Qso } from './log/qso';
 import { QsoRepository } from './log/qsoRepository';
+import { initUpdateButton } from './ui/updateButton';
 import { clampTone } from './ui/waterfallMath';
 import { Waterfall } from './ui/waterfall';
 
@@ -76,7 +77,11 @@ function appendText(t: string): void {
   if (nearBottom) decoded.scrollTop = decoded.scrollHeight;
 }
 
+/** Último instante com sinal CW presente (ms): enquanto decodifica, a atualização automática espera. */
+let lastSignalAt = 0;
+
 function showStatus(s: StatusEvent): void {
+  if (s.signal) lastSignalAt = Date.now();
   $('m-tone').textContent = `${fmt(s.toneHz, 0)} Hz`;
   $('m-afc').textContent = `${s.afcOffsetHz >= 0 ? '+' : ''}${fmt(s.afcOffsetHz)} Hz`;
   const farnsworth = s.effectiveWpm < s.wpm * 0.9;
@@ -345,3 +350,6 @@ const updateSW = registerSW({
   },
 });
 $('btn-update').addEventListener('click', () => void updateSW(true));
+
+// Atualização automática do app instalado (na versão web o botão não aparece: vale o aviso acima).
+initUpdateButton(() => Date.now() - lastSignalAt < 30000 || document.querySelector('dialog[open]') !== null);

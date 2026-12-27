@@ -13,6 +13,7 @@
     <header class="top">
       <h1>PT2VHF <span>Morse Decode &amp; Sender</span></h1>
       <p class="tx-off" title="O Marco 1 não controla o rádio nem transmite">Sem transmissão · só recepção e sidetone local</p>
+      <button id="btn-version" class="version-btn" type="button" hidden title="Versão instalada. Clique para verificar ou instalar a atualização."></button>
     </header>
 
     <main>
@@ -108,6 +109,22 @@
             <tbody id="log-body"></tbody>
           </table>
         </div>
+      </section>
+      <section class="panel" id="update-settings" aria-labelledby="h-update" hidden>
+        <h2 id="h-update">Configurações <small class="muted">atualização do programa</small></h2>
+        <div class="row">
+          <label class="check"><input id="update-auto" type="checkbox" checked /> Atualizar automaticamente, sem perguntar (recomendado)</label>
+          <label>Procurar versão nova
+            <select id="update-interval">
+              <option value="15">a cada 15 minutos</option>
+              <option value="30">a cada 30 minutos</option>
+              <option value="60">a cada hora</option>
+              <option value="360">a cada 6 horas</option>
+              <option value="0">só quando eu clicar</option>
+            </select>
+          </label>
+        </div>
+        <p class="muted">As atualizações vêm só de www.pt2vhf.com e são conferidas por tamanho e SHA-256 antes de instalar. Uma instalação automática espera você terminar o que está fazendo.</p>
       </section>
     </main>
     <div id="update" class="update" hidden>Nova versão disponível. <button id="btn-update">Atualizar</button></div>
