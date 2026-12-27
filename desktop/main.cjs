@@ -11,7 +11,7 @@ const { app, BrowserWindow, Menu, protocol, session, shell, net } = require('ele
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { ORIGIN, resolveInRoot, isAppUrl } = require('./paths.cjs');
-const { checkForUpdates } = require('./updater.cjs');
+const updater = require('./updater.cjs');
 
 const ROOT = path.join(__dirname, '..', 'dist-desktop');
 
@@ -33,7 +33,10 @@ function createWindow() {
     title: 'PT2VHF Morse Decode & Sender',
     icon: path.join(ROOT, 'icon-512.png'),
     autoHideMenuBar: true,
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
+    webPreferences: {
+      contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false,
+      preload: path.join(__dirname, 'preload.cjs'), // só a ponte do atualizador
+    },
   });
 
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -57,18 +60,32 @@ function createWindow() {
       {
         label: 'Ajuda',
         submenu: [
-          { label: 'Verificar atualizações…', click: () => checkForUpdates(win, true) },
+          { label: 'Verificar atualizações…', click: () => updater.checkNow() },
           { label: 'Página do projeto (www.pt2vhf.com/cw)', click: () => openExternalHttps('https://www.pt2vhf.com/cw') },
         ],
       },
     ]),
   );
 
-  // OTA: checagem automática só no app instalado, alguns segundos depois de abrir.
-  if (app.isPackaged) win.webContents.once('did-finish-load', () => setTimeout(() => checkForUpdates(win), 8000));
+  // OTA: consulta 12 s depois de abrir e a cada 15 min; resultado da última atualização em 2,5 s.
+  win.webContents.once('did-finish-load', () => updater.start(win));
+  return win;
 }
 
+// Instância única por usuário: abrir de novo traz a janela aberta para a frente e sai.
+// O instalador e o atualizador contam com isso para não haver duas cópias segurando os arquivos.
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) app.quit();
+app.on('second-instance', () => {
+  const [win] = BrowserWindow.getAllWindows();
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+});
+
 app.whenReady().then(() => {
+  if (!gotLock) return;
   protocol.handle('app', (req) => {
     const { host, pathname } = new URL(req.url);
     const file = host === 'local' ? resolveInRoot(ROOT, pathname) : null;
@@ -85,6 +102,7 @@ app.whenReady().then(() => {
   });
   ses.setPermissionCheckHandler((_wc, permission, origin) => permission === 'media' && isAppUrl(origin));
 
+  updater.registerIpc(isAppUrl);
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

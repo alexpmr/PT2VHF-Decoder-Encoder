@@ -71,3 +71,10 @@ td button { min-height: 26px; padding: 2px 8px; }
   .wf-stack { height: 200px; }
   input[type="range"] { width: 120px; }
 }
+
+/* Botão de versão (atualização automática do app instalado) */
+.version-btn { font-size: 13px; }
+.version-btn[data-kind="ok"] { border-color: var(--ok); color: var(--ok); }
+.version-btn[data-kind="new"] { border-color: var(--accent); background: var(--accent); color: #111; font-weight: 600; }
+.version-btn[data-kind="fail"] { border-color: var(--danger); color: var(--danger); }
+.version-btn:disabled { opacity: 1; }

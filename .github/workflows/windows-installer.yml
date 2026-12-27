@@ -207,3 +207,148 @@ jobs:
           path: e2e-out/e2e-app.json
           retention-days: 14
           if-no-files-found: ignore
+
+      # --- Atualização automática (OTA), no padrão do PT2VHF SAT Tool: testes com o instalador de verdade ---
+      - name: "OTA: instalar em pasta temporária e conferir o programa"
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $dir = Join-Path $env:RUNNER_TEMP 'cwinst'
+          $setup = (Resolve-Path "release/PT2VHF-CW-Setup-$v.exe").Path
+          $p = Start-Process -FilePath $setup -ArgumentList "/S /D=$dir" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(480000)) { $p | Stop-Process -Force; throw 'O instalador não terminou em 8 min' }
+          if ($p.ExitCode -ne 0) { throw "Instalador terminou com código $($p.ExitCode)" }
+          foreach ($f in @('PT2VHF CW.exe', 'resources/apply-update.ps1', 'resources/app.asar')) {
+            if (-not (Test-Path (Join-Path $dir $f) -PathType Leaf)) { throw "Faltou na instalação: $f" }
+          }
+          Write-Host "Instalado em ${dir}: $((Get-ChildItem $dir -File | Select-Object -ExpandProperty Name) -join ', ')"
+      - name: "OTA com o programa real instalado"
+        # O próprio app instalado aplica a si mesmo o instalador pelo caminho do OTA: abre o atualizador,
+        # fecha, o instalador roda em silêncio e o programa reabre. Também desliga a consulta ao site
+        # nas configurações deste usuário, para os passos seguintes não baixarem nada.
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $dir = Join-Path $env:RUNNER_TEMP 'cwinst'
+          $exe = Join-Path $dir 'PT2VHF CW.exe'
+          $setup = (Resolve-Path "release/PT2VHF-CW-Setup-$v.exe").Path
+          $pkgDir = Join-Path $env:RUNNER_TEMP 'otareal'; New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
+          $pkg = Join-Path $pkgDir (Split-Path -Leaf $setup); Copy-Item $setup $pkg -Force
+          $log = Join-Path $env:TEMP 'PT2VHF-CW-update-helper.log'
+          $out = Join-Path $env:TEMP 'PT2VHF-CW-update-helper.out'
+          foreach ($f in @($log, $out, (Join-Path $env:TEMP 'PT2VHF-CW-update-result.txt'))) { Remove-Item $f -ErrorAction SilentlyContinue }
+          $env:PT2VHF_SELFTEST_OTA = $pkg; $env:PT2VHF_SELFTEST_OTA_VERSION = $v; $env:PT2VHF_SELFTEST_OTA_DELAY_MS = '15000'
+          $app = Start-Process -FilePath $exe -WorkingDirectory $dir -PassThru
+          $null = $app.Handle
+          Remove-Item Env:PT2VHF_SELFTEST_OTA, Env:PT2VHF_SELFTEST_OTA_VERSION, Env:PT2VHF_SELFTEST_OTA_DELAY_MS
+          $done = $false
+          for ($i = 0; $i -lt 300 -and -not $done; $i++) {
+            Start-Sleep -Seconds 2
+            $done = (Test-Path $log) -and ((Get-Content $log -Raw) -match 'programa aberto pelo instalador|abrindo:|nenhum executavel')
+          }
+          if (Test-Path $log) { Get-Content $log | ForEach-Object { Write-Host "helper: $_" } } else { Write-Host 'helper: (sem log: o atualizador não rodou)' }
+          if (Test-Path $out) { Get-Content $out -Tail 20 | ForEach-Object { Write-Host "helper-out: $_" } }
+          Start-Sleep -Seconds 15   # o programa reaberto precisa continuar aberto
+          $procs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir) })
+          Write-Host "Programa antigo encerrado: $($app.HasExited) · processos depois do OTA: $(($procs | ForEach-Object { "$($_.Id) $($_.Name)" }) -join ', ')"
+          $reopened = @($procs | Where-Object { $_.Id -ne $app.Id }).Count
+          $procs | Stop-Process -Force -ErrorAction SilentlyContinue
+          if (-not $done) { throw 'OTA real: o atualizador não terminou (ver helper acima)' }
+          if (-not ((Get-Content $log -Raw) -match 'resultado: ok')) { throw 'OTA real: o instalador não terminou com sucesso' }
+          if (-not $app.HasExited) { throw 'OTA real: o programa antigo não fechou' }
+          if ($reopened -eq 0) { throw 'OTA real: o programa não reabriu (ou fechou logo depois de abrir)' }
+      - name: "Simular o OTA (atualizador externo + instalador) e conferir que o programa reabre"
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $dir = Join-Path $env:RUNNER_TEMP 'cwinst'
+          $exe = Join-Path $dir 'PT2VHF CW.exe'
+          $setup = (Resolve-Path "release/PT2VHF-CW-Setup-$v.exe").Path
+          $pkgDir = Join-Path $env:RUNNER_TEMP 'otapkg'; New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
+          $pkg = Join-Path $pkgDir (Split-Path -Leaf $setup); Copy-Item $setup $pkg -Force
+          $helper = Join-Path $pkgDir 'apply-update.ps1'; Copy-Item 'desktop/apply-update.ps1' $helper -Force
+          $log = Join-Path $env:TEMP 'PT2VHF-CW-update-helper.log'
+          foreach ($f in @($log, (Join-Path $env:TEMP 'PT2VHF-CW-update-result.txt'))) { Remove-Item $f -ErrorAction SilentlyContinue }
+          # Como no app, o atualizador é FILHO do processo que ele espera.
+          $pidFile = Join-Path $pkgDir 'helper.pid'
+          $launcher = Join-Path $pkgDir 'fake-app.ps1'
+          @"
+          `$h = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File','$helper',
+                '-WaitPid',`$PID,'-Package','$pkg','-Destination','$dir','-Executable','"$exe"','-Mode','Setup','-Version','$v') -PassThru
+          Set-Content -Path '$pidFile' -Value `$h.Id
+          Start-Sleep -Seconds 3
+          "@ | Set-Content -Path $launcher -Encoding UTF8
+          $fake = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',$launcher) -PassThru
+          $fake.WaitForExit(60000) | Out-Null
+          $h = Get-Process -Id ([int](Get-Content $pidFile)) -ErrorAction SilentlyContinue
+          # Sem -Wait: ele esperaria também o programa reaberto e travaria o job. Espera só o atualizador.
+          if ($h -and -not $h.WaitForExit(600000)) { $h | Stop-Process -Force; throw 'OTA: o atualizador não terminou em 10 min' }
+          if (Test-Path $log) { Get-Content $log | ForEach-Object { Write-Host "helper: $_" } }
+          Start-Sleep -Seconds 5
+          $procs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir) })
+          Write-Host "Processos do programa depois do OTA: $(($procs | ForEach-Object { "$($_.Id) $($_.Name)" }) -join ', ')"
+          $procs | Stop-Process -Force -ErrorAction SilentlyContinue
+          if (-not ((Test-Path $log) -and ((Get-Content $log -Raw) -match 'resultado: ok'))) { throw 'OTA: o instalador não terminou com sucesso' }
+          if ($procs.Count -eq 0) { throw 'OTA: o programa não reabriu depois da atualização' }
+      - name: "OTA com outra cópia aberta e dois atualizadores ao mesmo tempo"
+        # O programa real fica aberto e dois atualizadores rodam juntos, cada um esperando um "programa"
+        # falso: a cópia aberta tem de ser fechada, um atualizador instala e o outro sai sem erro.
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $dir = Join-Path $env:RUNNER_TEMP 'cwinst'
+          $exe = Join-Path $dir 'PT2VHF CW.exe'
+          $setup = (Resolve-Path "release/PT2VHF-CW-Setup-$v.exe").Path
+          $pkgDir = Join-Path $env:RUNNER_TEMP 'otadupla'; New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
+          $pkg = Join-Path $pkgDir (Split-Path -Leaf $setup); Copy-Item $setup $pkg -Force
+          $helper = Join-Path $pkgDir 'apply-update.ps1'; Copy-Item 'desktop/apply-update.ps1' $helper -Force
+          $log = Join-Path $env:TEMP 'PT2VHF-CW-update-helper.log'
+          foreach ($f in @($log, (Join-Path $env:TEMP 'PT2VHF-CW-update-result.txt'))) { Remove-Item $f -ErrorAction SilentlyContinue }
+          $other = Start-Process -FilePath $exe -WorkingDirectory $dir -PassThru
+          $null = $other.Handle
+          Start-Sleep -Seconds 15
+          foreach ($n in 1, 2) {
+            $pidFile = Join-Path $pkgDir "helper$n.pid"
+            $launcher = Join-Path $pkgDir "fake-app$n.ps1"
+            @"
+          `$h = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File','$helper',
+                '-WaitPid',`$PID,'-Package','$pkg','-Destination','$dir','-Executable','"$exe"','-Mode','Setup','-Version','$v') -PassThru
+          Set-Content -Path '$pidFile' -Value `$h.Id
+          Start-Sleep -Seconds 3
+          "@ | Set-Content -Path $launcher -Encoding UTF8
+            Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',$launcher) | Out-Null
+            Start-Sleep -Milliseconds 700
+          }
+          for ($i = 0; $i -lt 60 -and -not ((Test-Path (Join-Path $pkgDir 'helper1.pid')) -and (Test-Path (Join-Path $pkgDir 'helper2.pid'))); $i++) { Start-Sleep -Seconds 1 }
+          foreach ($n in 1, 2) {
+            $h = Get-Process -Id ([int](Get-Content (Join-Path $pkgDir "helper$n.pid"))) -ErrorAction SilentlyContinue
+            if ($h -and -not $h.WaitForExit(600000)) { $h | Stop-Process -Force; throw "OTA duplo: o atualizador $n não terminou em 10 min" }
+          }
+          if (Test-Path $log) { Get-Content $log | ForEach-Object { Write-Host "helper: $_" } }
+          Start-Sleep -Seconds 10
+          $procs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir) })
+          Write-Host "Cópia antiga encerrada: $($other.HasExited) · processos depois do OTA: $(($procs | ForEach-Object { "$($_.Id) $($_.Name)" }) -join ', ')"
+          $reopened = @($procs | Where-Object { $_.Id -ne $other.Id }).Count
+          $procs | Stop-Process -Force -ErrorAction SilentlyContinue
+          $text = Get-Content $log -Raw
+          if (([regex]::Matches($text, 'resultado: ok')).Count -ne 1) { throw 'OTA duplo: um atualizador devia instalar e terminar com resultado ok' }
+          if ($text -notmatch 'outro atualizador ja esta rodando') { throw 'OTA duplo: o segundo atualizador devia sair sem instalar' }
+          if ($text -match 'resultado: erro') { throw 'OTA duplo: um atualizador terminou com erro' }
+          if ($text -match 'codigo 1') { throw 'OTA duplo: o instalador abortou com código 1 (cópia aberta)' }
+          if (-not $other.HasExited) { throw 'OTA duplo: a cópia que estava aberta não foi fechada' }
+          if ($reopened -eq 0) { throw 'OTA duplo: o programa não reabriu' }
+      - name: "OTA: remover a instalação de teste"
+        if: always()
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'cwinst'
+          Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir) } | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          $unins = Get-ChildItem $dir -Filter 'Uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($unins) { $p = Start-Process -FilePath $unins.FullName -ArgumentList '/S' -PassThru; $p.WaitForExit(120000) | Out-Null }

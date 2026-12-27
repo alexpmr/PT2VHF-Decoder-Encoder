@@ -11,6 +11,10 @@ files:
   - package.json
   - "!**/*.map"
 asar: true
+# Atualizador externo (OTA): precisa ficar fora do asar para o PowerShell conseguir abrir.
+extraResources:
+  - from: desktop/apply-update.ps1
+    to: apply-update.ps1
 win:
   target:
     - target: nsis
