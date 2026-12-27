@@ -7,7 +7,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const crypto = require('node:crypto');
+const nodeCrypto = require('node:crypto');
 
 const PRODUCT = 'cw';
 const SITE = 'https://www.pt2vhf.com';
@@ -120,7 +120,7 @@ async function downloadVerified(fetchFn, file, dir, onProgress = () => {}) {
   checkResponse(res, file.url);
   const declared = res.headers.get('content-length');
   if (declared !== null && Number(declared) !== file.size) throw new Error('Content-Length diferente do anunciado');
-  const hash = crypto.createHash('sha256');
+  const hash = nodeCrypto.createHash('sha256');
   const fd = fs.openSync(dest, 'w');
   let total = 0;
   try {
